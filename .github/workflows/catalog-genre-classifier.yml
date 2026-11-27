@@ -1,0 +1,197 @@
+name: Classificador Noturno TMDB (Zerar Outros)
+
+on:
+  schedule:
+    # Roda automaticamente todo dia às 02:30 (horário de Brasília / 05:30 UTC)
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  classify-outros:
+    runs-on: ubuntu-latest
+    steps:
+      - name: "1. Clonar repositório de catálogo"
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+        run: |
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+
+      - name: "2. Classificar até 400 filmes em Outros via TMDB"
+        run: |
+          python3 -u - << 'PYEOF'
+          import concurrent.futures, datetime, gzip, json, os, re, shutil, sqlite3, urllib.parse, urllib.request
+
+          db_gz = "rel_repo/catalog/catalog.db.gz"
+          posters_path = "rel_repo/catalog/posters_home.json"
+          sources_path = "rel_repo/catalog/sources.json"
+
+          if not os.path.exists(db_gz):
+              print("catalog.db.gz não encontrado. Encerrando sem alterações.")
+              raise SystemExit(0)
+
+          tmdb_key = "ece897f24dd782a9789d5b547889064e"
+          if os.path.exists(sources_path):
+              try:
+                  with open(sources_path, encoding="utf-8") as sf:
+                      sdata = json.load(sf)
+                      if sdata.get("tmdb_api_key"):
+                          tmdb_key = str(sdata["tmdb_api_key"]).strip()
+              except Exception:
+                  pass
+
+          posters_cache = {"_schema": 2}
+          if os.path.exists(posters_path):
+              try:
+                  with open(posters_path, encoding="utf-8") as pf:
+                      loaded = json.load(pf)
+                      if isinstance(loaded, dict):
+                          posters_cache = loaded
+                          posters_cache["_schema"] = 2
+              except Exception:
+                  posters_cache = {"_schema": 2}
+
+          RE_BRACKETS = re.compile(r"\[[^\]]*\]")
+          RE_PARENS = re.compile(r"\([^)]*\)")
+          RE_TAGS = re.compile(r"(?i)\b(FHD|HD|4K|SD|CAM|DUB|LEG|DUBLADO|LEGENDADO|NACIONAL|DUAL|H264|H265|1080P|720P)\b")
+          RE_SE1 = re.compile(r"(?i)S\d{1,2}E\d{1,3}.*")
+          RE_SE2 = re.compile(r"(?i)\b\d{1,2}x\d{1,3}.*")
+
+          def clean_for_tmdb(raw):
+              s = RE_BRACKETS.sub("", raw or "")
+              s = RE_PARENS.sub("", s)
+              s = RE_TAGS.sub("", s)
+              s = RE_SE1.sub("", s)
+              s = RE_SE2.sub("", s)
+              s = re.sub(r"\s+", " ", s).strip(" -._|:")
+              return s or (raw or "").strip()
+
+          db_tmp = "catalog_tmp.db"
+          with gzip.open(db_gz, "rb") as f_in, open(db_tmp, "wb") as f_out:
+              shutil.copyfileobj(f_in, f_out)
+
+          conn = sqlite3.connect(db_tmp)
+          cur = conn.cursor()
+          rows = cur.execute(
+              """
+              SELECT name FROM vod_items
+              WHERE is_series = 0
+                AND category_lower IN ('outros', 'filmes e séries', 'filmes e series', 'geral')
+              GROUP BY dedup_key
+              ORDER BY id DESC
+              """
+          ).fetchall()
+          conn.close()
+
+          pending = []
+          seen = set()
+          for (nm,) in rows:
+              ct = clean_for_tmdb(nm)
+              if not ct:
+                  continue
+              key = f"{ct.lower()}|false"
+              if key in seen:
+                  continue
+              seen.add(key)
+              cur_meta = posters_cache.get(key)
+              if isinstance(cur_meta, dict) and (cur_meta.get("g") or cur_meta.get("l")):
+                  continue
+              pending.append((key, ct))
+              if len(pending) >= 400:
+                  break
+
+          print(f"Total em Outros: {len(rows)} | Lote para classificar agora: {len(pending)}")
+
+          TMDB_G = {
+              28: "Ação", 12: "Aventura", 16: "Animação", 35: "Comédia", 80: "Crime",
+              99: "Documentário", 18: "Drama", 10751: "Família", 14: "Fantasia",
+              36: "História", 27: "Terror", 10402: "Música", 9648: "Mistério",
+              10749: "Romance", 878: "Ficção Científica", 53: "Suspense", 10752: "Guerra",
+              37: "Faroeste", 10759: "Ação e Aventura", 10762: "Infantil",
+              10765: "Ficção e Fantasia", 10766: "Novela"
+          }
+
+          def query_tmdb(item):
+              key, ct = item
+              q = urllib.parse.quote(ct)
+              url = f"https://api.themoviedb.org/3/search/movie?api_key={tmdb_key}&language=pt-BR&include_adult=false&query={q}"
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "HarpiaPlay-Classifier/1.0"})
+                  with urllib.request.urlopen(req, timeout=10) as resp:
+                      data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                  results = [r for r in (data.get("results") or []) if not r.get("adult")]
+                  if not results:
+                      return key, None
+                  best = results[0]
+                  poster = best.get("poster_path") or ""
+                  title_out = best.get("title") or best.get("name") or ct
+                  overview = (best.get("overview") or "")[:360]
+                  date_str = best.get("release_date") or best.get("first_air_date") or ""
+                  year = date_str[:4] if len(date_str) >= 4 else ""
+                  vote = best.get("vote_average") or 0.0
+                  rating = f"{float(vote):.1f}/10" if vote and float(vote) > 0 else ""
+                  g_ids = best.get("genre_ids") or []
+                  g_names = [TMDB_G[gid] for gid in g_ids if gid in TMDB_G][:4]
+                  orig_lang = (best.get("original_language") or "").lower()
+                  if not poster and not g_names and not orig_lang:
+                      return key, None
+                  return key, {
+                      "t": title_out,
+                      "o": overview,
+                      "y": year,
+                      "r": rating,
+                      "p": poster,
+                      "g": g_names,
+                      "l": orig_lang
+                  }
+              except Exception:
+                  return key, None
+
+          classified = 0
+          if pending and tmdb_key:
+              with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                  for key, val in pool.map(query_tmdb, pending):
+                      if val:
+                          posters_cache[key] = val
+                          classified += 1
+
+          print(f"Classificados com sucesso no TMDB: {classified}/{len(pending)}")
+
+          if classified > 0:
+              with open(posters_path, "w", encoding="utf-8") as pf:
+                  json.dump(posters_cache, pf, ensure_ascii=False, separators=(",", ":"))
+              print(f"posters_home.json atualizado: {len(posters_cache)} entradas ({os.path.getsize(posters_path)} bytes)")
+
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              try:
+                  with open(summary_file, "a", encoding="utf-8") as sf:
+                      sf.write("## 🏷️ Classificador Noturno TMDB (Zerar Outros)\n\n")
+                      sf.write(f"- Filmes em Outros encontrados: **{len(rows)}**\n")
+                      sf.write(f"- Lote consultado nesta noite: **{len(pending)}**\n")
+                      sf.write(f"- Novos filmes classificados: **{classified}**\n")
+                      sf.write(f"- Total no `posters_home.json`: **{len(posters_cache)}**\n")
+              except Exception:
+                  pass
+          PYEOF
+
+      - name: "3. Salvar posters_home.json no repositório"
+        run: |
+          cd rel_repo
+          git add catalog/posters_home.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "Sem novas classificações para publicar."
+          else
+            git commit -m "Classificador Noturno TMDB: atualiza gêneros e capas ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+          fi

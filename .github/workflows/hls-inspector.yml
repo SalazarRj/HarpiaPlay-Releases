@@ -1,0 +1,304 @@
+name: Robô Inspetor HLS (globocom/m3u8)
+
+on:
+  schedule:
+    - cron: '30 7 * * *'   # 04:30 BRT todo dia (limpeza e separação de madrugada)
+  workflow_dispatch:
+    inputs:
+      max_channels:
+        description: 'Máximo de canais para auditar (0 = TODOS do catálogo)'
+        required: false
+        default: '0'
+      apply_to_catalog:
+        description: 'Aplicar lista limpa e ordenada direto em catalog/live_ready.m3u?'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  inspect-and-split-hls:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar repositório de catálogo
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+        run: |
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+
+      - name: Pesquisar fontes, inspecionar HLS (Python puro) e separar listas
+        env:
+          MAX_CHANNELS: ${{ github.event.inputs.max_channels || '0' }}
+          APPLY_TO_CATALOG: ${{ github.event.inputs.apply_to_catalog || 'false' }}
+        run: |
+          python3 - << 'PYEOF'
+          import concurrent.futures
+          import json
+          import os
+          import re
+          import time
+          import urllib.request
+
+          max_ch = int(os.environ.get("MAX_CHANNELS") or "0")
+          apply_catalog = os.environ.get("APPLY_TO_CATALOG", "false").lower() == "true"
+
+          grp_re = re.compile(r'group-title="([^"]*)"')
+          logo_re = re.compile(r'tvg-logo="([^"]*)"')
+          res_re = re.compile(r'RESOLUTION=(\d+)x(\d+)', re.I)
+          bw_re = re.compile(r'BANDWIDTH=(\d+)', re.I)
+          td_re = re.compile(r'#EXT-X-TARGETDURATION:(\d+)', re.I)
+
+          def parse_m3u_lines(lines_iter, origin_label):
+              out = []
+              cur_extinf = ""
+              cur_name = ""
+              cur_group = "Geral"
+              cur_logo = ""
+              for raw in lines_iter:
+                  line = raw.strip()
+                  if line.startswith("#EXTINF"):
+                      cur_extinf = line
+                      cur_name = line.rsplit(",", 1)[-1].strip()
+                      gm = grp_re.search(line)
+                      lm = logo_re.search(line)
+                      cur_group = gm.group(1).strip() if gm else "Geral"
+                      cur_logo = lm.group(1).strip() if lm else ""
+                  elif line and not line.startswith("#") and line.lower().startswith("http"):
+                      out.append({
+                          "name": cur_name or line,
+                          "group": cur_group,
+                          "logo": cur_logo,
+                          "extinf": cur_extinf or f'#EXTINF:-1 group-title="{cur_group}",{cur_name or line}',
+                          "url": line,
+                          "origin": origin_label,
+                      })
+                      cur_extinf = ""
+                      cur_name = ""
+                      cur_group = "Geral"
+                      cur_logo = ""
+              return out
+
+          # 1. Pesquisa todas as entradas: live_ready.m3u + live_lists configuradas em catalog/sources.json
+          collected = []
+          seen_urls = set()
+
+          def add_entries(items):
+              for it in items:
+                  u = it["url"].strip()
+                  if u and u not in seen_urls:
+                      seen_urls.add(u)
+                      collected.append(it)
+
+          live_ready_path = "rel_repo/catalog/live_ready.m3u"
+          if os.path.exists(live_ready_path):
+              with open(live_ready_path, encoding="utf-8", errors="ignore") as f:
+                  add_entries(parse_m3u_lines(f, "live_ready"))
+
+          sources_path = "rel_repo/catalog/sources.json"
+          if os.path.exists(sources_path):
+              try:
+                  src_json = json.load(open(sources_path, encoding="utf-8"))
+                  for src_url in (src_json.get("live_lists") or []):
+                      if not isinstance(src_url, str) or not src_url.startswith("http"):
+                          continue
+                      try:
+                          req = urllib.request.Request(src_url, headers={"User-Agent": "VLC/3.0.20 LibVLC/3.0.20"})
+                          with urllib.request.urlopen(req, timeout=20) as resp:
+                              txt = resp.read().decode("utf-8", errors="ignore")
+                          add_entries(parse_m3u_lines(txt.splitlines(), src_url))
+                      except Exception as ex:
+                          print(f"Aviso ao baixar fonte {src_url}: {ex}")
+              except Exception as ex:
+                  print(f"Aviso ao ler sources.json: {ex}")
+
+          yt_entries = []
+          hls_candidates = []
+          for it in collected:
+              lu = it["url"].lower()
+              if "youtube.com" in lu or "youtu.be" in lu:
+                  yt_entries.append(it)
+              else:
+                  hls_candidates.append(it)
+
+          targets = hls_candidates if max_ch <= 0 else hls_candidates[:max_ch]
+          print(f"Pesquisa concluída: {len(collected)} URLs únicas ({len(yt_entries)} YouTube | {len(hls_candidates)} streams diretos/HLS | Auditando: {len(targets)})")
+
+          # 2. Inspeção HLS nativa em Python puro (zero dependência externa)
+          def inspect_one(item):
+              url = item["url"]
+              t0 = time.time()
+              res = {
+                  **item,
+                  "status": "offline",
+                  "kind": "unknown",
+                  "quality_tier": "SD",
+                  "height": 0,
+                  "resolution": "",
+                  "bandwidth_mbps": 0.0,
+                  "segments": 0,
+                  "target_duration": 0,
+                  "encrypted": False,
+                  "latency_ms": 0,
+                  "detail": ""
+              }
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "VLC/3.0.20 LibVLC/3.0.20"})
+                  with urllib.request.urlopen(req, timeout=7) as resp:
+                      ctype = (resp.headers.get("Content-Type") or "").lower()
+                      raw_bytes = resp.read(65536)
+                  res["latency_ms"] = int((time.time() - t0) * 1000)
+                  text = raw_bytes.decode("utf-8", errors="ignore")
+
+                  if "#EXTM3U" not in text:
+                      if "video/" in ctype or "octet-stream" in ctype or url.lower().endswith(".ts"):
+                          res["status"] = "ok"
+                          res["kind"] = "direct_stream"
+                          low_n = item["name"].lower()
+                          res["quality_tier"] = "FHD" if ("4k" in low_n or "fhd" in low_n or "1080" in low_n) else ("HD" if "hd" in low_n or "720" in low_n else "SD")
+                          res["detail"] = f"Stream direto ({ctype or 'ts'})"
+                      else:
+                          res["status"] = "invalid"
+                          res["detail"] = f"Sem #EXTM3U ({ctype or 'desconhecido'})"
+                      return res
+
+                  res["encrypted"] = ("#EXT-X-KEY" in text and "METHOD=NONE" not in text)
+                  if "#EXT-X-STREAM-INF" in text:
+                      res["status"] = "ok"
+                      res["kind"] = "hls_master"
+                      best_h = 0
+                      best_res = ""
+                      for w_s, h_s in res_re.findall(text):
+                          h = int(h_s)
+                          if h > best_h:
+                              best_h = h
+                              best_res = f"{w_s}x{h_s}"
+                      bws = [int(b) for b in bw_re.findall(text)]
+                      best_bw = max(bws) if bws else 0
+                      res["height"] = best_h
+                      res["resolution"] = best_res
+                      res["bandwidth_mbps"] = round(best_bw / 1_000_000.0, 2) if best_bw else 0.0
+                      res["quality_tier"] = "FHD" if (best_h >= 1000 or best_bw >= 3_500_000) else ("HD" if (best_h >= 700 or best_bw >= 1_500_000) else "SD")
+                      res["detail"] = f"Master HLS ({best_res or 'adaptativo'}, {res['bandwidth_mbps']} Mbps)"
+                  else:
+                      seg_cnt = len(re.findall(r'(?m)^#EXTINF:', text))
+                      td_m = td_re.search(text)
+                      res["segments"] = seg_cnt
+                      res["target_duration"] = int(td_m.group(1)) if td_m else 0
+                      if seg_cnt > 0:
+                          res["status"] = "ok"
+                          res["kind"] = "hls_media"
+                          low_n = item["name"].lower()
+                          res["quality_tier"] = "FHD" if ("4k" in low_n or "fhd" in low_n or "1080" in low_n) else ("HD" if "hd" in low_n or "720" in low_n else "SD")
+                          res["detail"] = f"Media HLS ({seg_cnt} segs, {res['target_duration']}s)"
+                      else:
+                          res["status"] = "empty"
+                          res["detail"] = "Manifesto #EXTM3U vazio (0 segmentos)"
+              except Exception as ex:
+                  res["latency_ms"] = int((time.time() - t0) * 1000)
+                  res["status"] = "offline"
+                  res["detail"] = str(ex)[:100]
+              return res
+
+          results = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+              for r in ex.map(inspect_one, targets):
+                  results.append(r)
+
+          # 3. Separa automaticamente em listas limpas por qualidade e quarentena
+          tier_rank = {"FHD": 0, "HD": 1, "SD": 2}
+          ok_all = [r for r in results if r["status"] == "ok" and not r["encrypted"]]
+          ok_all.sort(key=lambda r: (tier_rank.get(r["quality_tier"], 9), r["latency_ms"], r["name"].lower()))
+
+          list_fhd = [r for r in ok_all if r["quality_tier"] == "FHD"]
+          list_hd = [r for r in ok_all if r["quality_tier"] == "HD"]
+          list_sd = [r for r in ok_all if r["quality_tier"] == "SD"]
+          list_enc = [r for r in results if r["encrypted"]]
+          list_broken = [r for r in results if r["status"] != "ok"]
+
+          def write_m3u(path, items):
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write("#EXTM3U\n")
+                  for it in items:
+                      f.write(it["extinf"] + "\n")
+                      f.write(it["url"] + "\n")
+
+          os.makedirs("rel_repo/catalog", exist_ok=True)
+          write_m3u("rel_repo/catalog/live_hls_fhd.m3u", list_fhd)
+          write_m3u("rel_repo/catalog/live_hls_hd.m3u", list_hd)
+          write_m3u("rel_repo/catalog/live_hls_verified.m3u", ok_all + yt_entries)
+          write_m3u("rel_repo/catalog/live_hls_broken.m3u", list_broken + list_enc)
+
+          if apply_catalog and ok_all:
+              write_m3u("rel_repo/catalog/live_ready.m3u", ok_all + yt_entries)
+              print(f"APLICADO em catalog/live_ready.m3u: {len(ok_all) + len(yt_entries)} canais limpos!")
+
+          avg_lat = int(sum(r["latency_ms"] for r in ok_all) / len(ok_all)) if ok_all else 0
+          report = {
+              "updated_at": int(time.time() * 1000),
+              "engine": "Python puro HLS Inspector (zero dependências externas)",
+              "applied_to_live_ready": apply_catalog and bool(ok_all),
+              "total_discovered": len(collected),
+              "youtube_preserved": len(yt_entries),
+              "inspected": len(results),
+              "ok_total": len(ok_all),
+              "fhd_count": len(list_fhd),
+              "hd_count": len(list_hd),
+              "sd_count": len(list_sd),
+              "encrypted_drm": len(list_enc),
+              "broken_or_offline": len(list_broken),
+              "avg_latency_ms": avg_lat,
+              "generated_files": [
+                  "catalog/live_hls_verified.m3u",
+                  "catalog/live_hls_fhd.m3u",
+                  "catalog/live_hls_hd.m3u",
+                  "catalog/live_hls_broken.m3u"
+              ],
+              "top_fhd_samples": [{"name": r["name"], "res": r["resolution"], "mbps": r["bandwidth_mbps"], "ms": r["latency_ms"]} for r in list_fhd[:15]],
+              "broken_samples": [{"name": r["name"], "status": r["status"], "detail": r["detail"]} for r in list_broken[:20]]
+          }
+          with open("rel_repo/catalog/hls_inspector_report.json", "w", encoding="utf-8") as out:
+              json.dump(report, out, ensure_ascii=False, indent=2)
+
+          summary_md = f"""## Relatório Completo — Robô Inspetor HLS (Python Puro)
+
+          - **Total pesquisado (catálogo + fontes):** {report['total_discovered']} canais ({report['youtube_preserved']} YouTube preservados)
+          - **Streams auditados:** {report['inspected']} | **Latência média:** {avg_lat} ms
+          - **Aprovados e limpos:** **{report['ok_total']}**
+            - `catalog/live_hls_fhd.m3u` (**FHD/4K**): {report['fhd_count']} canais
+            - `catalog/live_hls_hd.m3u` (**HD 720p**): {report['hd_count']} canais
+            - **SD**: {report['sd_count']} canais
+            - `catalog/live_hls_verified.m3u` (**Lista completa limpa + YouTube**): {len(ok_all) + len(yt_entries)} canais
+          - **Quarentena (`catalog/live_hls_broken.m3u`):** {report['broken_or_offline']} offline/vazios + {report['encrypted_drm']} criptografados/DRM
+          - **Aplicado em `catalog/live_ready.m3u`:** {"SIM ✅" if report['applied_to_live_ready'] else "Não (modo seguro — marque apply_to_catalog=true para publicar direto)"}
+          """
+          print(summary_md)
+          step_sum = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_sum:
+              with open(step_sum, "a", encoding="utf-8") as sf:
+                  sf.write(summary_md + "\n")
+          PYEOF
+
+      - name: Publicar listas separadas e relatório no repositório
+        run: |
+          cd rel_repo
+          git add catalog/hls_inspector_report.json catalog/live_hls_verified.m3u catalog/live_hls_fhd.m3u catalog/live_hls_hd.m3u catalog/live_hls_broken.m3u
+          if [ "${{ github.event.inputs.apply_to_catalog }}" = "true" ]; then
+            git add catalog/live_ready.m3u
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "Robô Inspetor HLS: listas separadas e relatório atualizado"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+          fi

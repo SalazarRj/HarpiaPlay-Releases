@@ -1,0 +1,453 @@
+name: Robô Monitor de Fontes (Novidades)
+
+on:
+  schedule:
+    # Roda automaticamente a cada 12 horas (00:00 e 12:00 UTC)
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  source-watcher:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Monitorar fontes cadastradas, detectar novidades e gerar relatório
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "RELEASES_TOKEN não configurado nos Secrets."
+            exit 0
+          fi
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+          python3 - << 'PYEOF'
+          import datetime, hashlib, json, os, re, time, urllib.parse, urllib.request
+
+          watched_path = "rel_repo/catalog/watched_sources.json"
+          report_path = "rel_repo/catalog/source_watch_report.json"
+
+          if not os.path.exists(watched_path):
+              print("watched_sources.json ainda não existe. Criando arquivo inicial vazio.")
+              os.makedirs("rel_repo/catalog", exist_ok=True)
+              with open(watched_path, "w", encoding="utf-8") as f:
+                  json.dump({"sources": []}, f, ensure_ascii=False, indent=2)
+              raise SystemExit(0)
+
+          with open(watched_path, encoding="utf-8") as f:
+              watched_cfg = json.load(f)
+
+          sources = [s for s in watched_cfg.get("sources", []) if isinstance(s, dict) and s.get("active", True) and str(s.get("url", "")).strip().lower().startswith("http")]
+          prev_report = {}
+          if os.path.exists(report_path):
+              try:
+                  with open(report_path, encoding="utf-8") as f:
+                      prev_report = json.load(f)
+              except Exception:
+                  prev_report = {}
+          prev_by_id = {s.get("id"): s for s in prev_report.get("sources", []) if isinstance(s, dict)}
+
+          GROUP_RE = re.compile(r'group-title="([^"]*)"')
+          MEDIA_LINK_RE = re.compile(r'(?:href|src)=["\']([^"\']+\.(?:m3u8?|mp4|mkv|ts)(?:\?[^"\']*)?)["\']', re.IGNORECASE)
+          PLAIN_URL_RE = re.compile(r'https?://[^\s"\'<>]+\.(?:m3u8?|mp4|mkv)(?:\?[^\s"\'<>]*)?', re.IGNORECASE)
+
+          def short_hash(s: str) -> str:
+              return hashlib.md5(s.encode("utf-8", errors="ignore")).hexdigest()[:12]
+
+          def http_get_text(url: str, headers=None, timeout: int = 18) -> str:
+              hdrs = {"User-Agent": "VLC/3.0.20 LibVLC/3.0.20"}
+              if headers:
+                  hdrs.update(headers)
+              req = urllib.request.Request(url, headers=hdrs)
+              with urllib.request.urlopen(req, timeout=timeout) as r:
+                  return r.read(12 * 1024 * 1024).decode("utf-8", errors="ignore")
+
+          def scan_m3u(url: str):
+              txt = http_get_text(url)
+              entries = []
+              name, group = None, "VOD"
+              for raw in txt.splitlines():
+                  line = raw.strip()
+                  if line.startswith("#EXTINF"):
+                      idx = line.rfind(",")
+                      name = line[idx + 1:].strip() if idx >= 0 and idx + 1 < len(line) else None
+                      m = GROUP_RE.search(line)
+                      group = m.group(1).strip() if m and m.group(1).strip() else "VOD"
+                  elif line.lower().startswith("http"):
+                      entries.append({"name": (name or line.rsplit("/", 1)[-1])[:120], "category": group[:60], "url": line})
+                      name, group = None, "VOD"
+              return entries
+
+          def scan_github_repo(url: str):
+              m = re.search(r'github\.com/([^/]+)/([^/?#]+)', url, re.IGNORECASE)
+              if not m:
+                  return [], ""
+              owner, repo = m.group(1), m.group(2).removesuffix(".git")
+              gh_headers = {"Accept": "application/vnd.github+json", "User-Agent": "HarpiaPlay-Bot"}
+              tok = os.environ.get("RELEASES_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+              if tok:
+                  gh_headers["Authorization"] = f"Bearer {tok}"
+              meta = json.loads(http_get_text(f"https://api.github.com/repos/{owner}/{repo}", headers=gh_headers))
+              branch = meta.get("default_branch") or "main"
+              pushed_at = meta.get("pushed_at") or ""
+              tree_data = json.loads(http_get_text(f"https://api.github.com/repos/{owner}/{repo}/git/trees/{branch}?recursive=1", headers=gh_headers))
+              entries = []
+              for node in tree_data.get("tree", []):
+                  p = str(node.get("path", ""))
+                  low = p.lower()
+                  if node.get("type") == "blob" and low.endswith((".m3u", ".m3u8", ".mp4")):
+                      raw_u = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{urllib.parse.quote(p)}"
+                      fname = p.rsplit("/", 1)[-1][:120]
+                      entries.append({"name": fname, "category": "GitHub", "url": raw_u, "is_m3u_file": True})
+              return entries, pushed_at
+
+          SER_EP_RE = re.compile(r'\bS\d{1,2}\s*E\d{1,3}\b|\bT\d{1,2}\s*E\d{1,3}\b|\bTemporada\s*\d|\bEp\.?\s*\d', re.IGNORECASE)
+
+          def inspect_sub_m3u(name: str, raw_url: str, prev_hashes=None):
+              """Baixa o .m3u descoberto, conta canais/filmes/séries e lista exatamente quais itens novos entraram!"""
+              low_n = name.lower()
+              vod_kw = ("filme", "filmes", "serie", "series", "série", "séries", "vod", "dorama", "anime", "novela", "movie")
+              live_kw = ("iptv", "canais", "canal", "tv", "live", "ao vivo", "aberta", "esporte", "brazuka")
+              prev_set = set(prev_hashes or [])
+              try:
+                  txt = http_get_text(raw_url, max_bytes=2_000_000)
+                  cur_title = ""
+                  cur_grp = ""
+                  entries = []  # (uhash, title, grp, url)
+                  for line in txt.splitlines():
+                      ls = line.strip()
+                      if ls.startswith("#EXTINF"):
+                          mg = re.search(r'group-title="([^"]*)"', ls, re.IGNORECASE)
+                          cur_grp = mg.group(1).strip() if mg else ""
+                          cur_title = ls.split(",", 1)[-1].strip() if "," in ls else ""
+                      elif ls.startswith("http"):
+                          if cur_title:
+                              entries.append((short_hash(ls), cur_title, cur_grp, ls))
+                          cur_title = ""
+                          cur_grp = ""
+
+                  channels_all, movies_all, series_all = [], [], []
+                  new_ch, new_mv, new_sr = [], [], []
+                  url_hashes = []
+                  file_is_vod = any(k in low_n for k in vod_kw) and not any(k in low_n for k in live_kw)
+                  file_is_live = any(k in low_n for k in live_kw) and not any(k in low_n for k in vod_kw)
+
+                  for uh, ttl, grp, u in entries:
+                      url_hashes.append(uh)
+                      gl = grp.lower()
+                      tl = ttl.lower()
+                      ul = u.lower()
+                      is_series = bool(SER_EP_RE.search(ttl)) or any(k in gl for k in ("série", "serie", "dorama", "novela", "anime"))
+                      is_movie = (not is_series) and (file_is_vod or ul.endswith((".mp4", ".mkv", ".avi")) or any(k in gl for k in ("filme", "vod", "lançamento", "cinema")))
+                      is_new = (not prev_set) or (uh not in prev_set)
+
+                      if is_series:
+                          base_ser = re.sub(r'\s*(?:S\d{1,2}\s*E\d{1,3}|T\d{1,2}\s*E\d{1,3}|Temporada\s*\d).*$', '', ttl, flags=re.IGNORECASE).strip() or ttl
+                          series_all.append(base_ser)
+                          if is_new:
+                              new_sr.append(base_ser)
+                      elif is_movie and not file_is_live:
+                          movies_all.append(ttl)
+                          if is_new:
+                              new_mv.append(ttl)
+                      else:
+                          channels_all.append(ttl)
+                          if is_new:
+                              new_ch.append(ttl)
+
+                  uniq_hashes = list(dict.fromkeys(url_hashes))[:5000]
+                  content_hash = hashlib.md5("|".join(sorted(uniq_hashes)).encode("utf-8")).hexdigest()[:12]
+                  ch_cnt = len(channels_all)
+                  mv_cnt = len(movies_all)
+                  sr_cnt = len(set(series_all))
+                  vod_tot = mv_cnt + sr_cnt
+
+                  if file_is_vod:
+                      kind = "vod"
+                  elif file_is_live:
+                      kind = "live"
+                  elif vod_tot > 0 and ch_cnt > 0 and min(vod_tot, ch_cnt) >= max(vod_tot, ch_cnt) * 0.2:
+                      kind = "mixed"
+                  elif vod_tot > ch_cnt:
+                      kind = "vod"
+                  else:
+                      kind = "live"
+
+                  return {
+                      "kind": kind,
+                      "item_count": len(entries),
+                      "content_hash": content_hash,
+                      "url_hashes": uniq_hashes,
+                      "channels_count": ch_cnt,
+                      "movies_count": mv_cnt,
+                      "series_count": sr_cnt,
+                      "is_first": not bool(prev_set),
+                      "new_channels_count": len(dict.fromkeys(new_ch)),
+                      "new_channels_sample": list(dict.fromkeys(new_ch))[:12],
+                      "new_movies_count": len(dict.fromkeys(new_mv)),
+                      "new_movies_sample": list(dict.fromkeys(new_mv))[:12],
+                      "new_series_count": len(dict.fromkeys(new_sr)),
+                      "new_series_sample": list(dict.fromkeys(new_sr))[:12],
+                  }
+              except Exception:
+                  kind = "vod" if any(k in low_n for k in vod_kw) else ("live" if any(k in low_n for k in live_kw) else "mixed")
+                  return {
+                      "kind": kind, "item_count": 0, "content_hash": "", "url_hashes": [],
+                      "channels_count": 0, "movies_count": 0, "series_count": 0, "is_first": True,
+                      "new_channels_count": 0, "new_channels_sample": [],
+                      "new_movies_count": 0, "new_movies_sample": [],
+                      "new_series_count": 0, "new_series_sample": []
+                  }
+
+          def scan_web_page(url: str):
+              html = http_get_text(url)
+              seen = set()
+              entries = []
+              for m in MEDIA_LINK_RE.finditer(html):
+                  full = urllib.parse.urljoin(url, m.group(1).strip())
+                  if full not in seen:
+                      seen.add(full)
+                      nm = urllib.parse.unquote(full.rsplit("/", 1)[-1].split("?")[0])[:120] or full
+                      entries.append({"name": nm, "category": "Servidor Web", "url": full})
+              for m in PLAIN_URL_RE.finditer(html):
+                  full = m.group(0).strip()
+                  if full not in seen:
+                      seen.add(full)
+                      nm = urllib.parse.unquote(full.rsplit("/", 1)[-1].split("?")[0])[:120] or full
+                      entries.append({"name": nm, "category": "Servidor Web", "url": full})
+              return entries
+
+          now_ms = int(time.time() * 1000)
+          out_sources = []
+          updated_count = 0
+          should_trigger_catalog = False
+
+          for s in sources:
+              sid = str(s.get("id") or short_hash(s["url"]))
+              name = str(s.get("name") or s["url"])
+              url = str(s["url"]).strip()
+              stype = str(s.get("type") or "auto").lower()
+              auto_rebuild = bool(s.get("auto_rebuild", False))
+              prev = prev_by_id.get(sid)
+
+              if stype == "auto":
+                  low = url.lower()
+                  if "github.com/" in low and "raw.githubusercontent.com" not in low:
+                      stype = "github"
+                  elif low.endswith((".m3u", ".m3u8")) or ".m3u" in low or "raw.githubusercontent.com" in low:
+                      stype = "m3u"
+                  else:
+                      stype = "web"
+
+              try:
+                  extra_note = ""
+                  if stype == "github":
+                      items, pushed = scan_github_repo(url)
+                      if pushed:
+                          extra_note = f" (último push: {pushed[:10]})"
+                  elif stype == "m3u":
+                      items = scan_m3u(url)
+                  else:
+                      items = scan_web_page(url)
+
+                  prev_sub_meta = (prev or {}).get("sub_lists_meta") or {}
+                  cur_sub_meta = {}
+                  sub_changed_cnt = 0
+                  for it in items[:20]:
+                      if it.get("is_m3u_file") or it["url"].lower().endswith((".m3u", ".m3u8")):
+                          prev_m = prev_sub_meta.get(it["url"]) or {}
+                          prev_cnt = int(prev_m.get("item_count") or 0)
+                          prev_chash = str(prev_m.get("content_hash") or "")
+                          prev_uh = prev_m.get("url_hashes") or []
+                          info = inspect_sub_m3u(it["name"], it["url"], prev_hashes=prev_uh)
+                          it["list_kind"] = info["kind"]
+                          it["item_count"] = info["item_count"]
+                          it["content_hash"] = info["content_hash"]
+                          it["channels_count"] = info["channels_count"]
+                          it["movies_count"] = info["movies_count"]
+                          it["series_count"] = info["series_count"]
+                          it["is_first_list_scan"] = info["is_first"]
+                          it["new_channels_count"] = info["new_channels_count"]
+                          it["new_channels_sample"] = info["new_channels_sample"]
+                          it["new_movies_count"] = info["new_movies_count"]
+                          it["new_movies_sample"] = info["new_movies_sample"]
+                          it["new_series_count"] = info["new_series_count"]
+                          it["new_series_sample"] = info["new_series_sample"]
+                          delta_s = ""
+                          if prev_chash and info["content_hash"] and prev_chash != info["content_hash"]:
+                              sub_changed_cnt += 1
+                              diff = info["item_count"] - prev_cnt
+                              delta_s = f"+{diff} itens" if diff > 0 else (f"{diff} itens" if diff < 0 else "conteúdo atualizado")
+                          it["changed_delta"] = delta_s
+                          cur_sub_meta[it["url"]] = {
+                              "item_count": info["item_count"],
+                              "content_hash": info["content_hash"],
+                              "list_kind": info["kind"],
+                              "url_hashes": info["url_hashes"]
+                          }
+
+                  # Conjunto de hashes para filtro anti-ruído (inclui hash interno de cada sub-lista .m3u!)
+                  cur_map = {}
+                  for it in items:
+                      h = short_hash(it["url"] + "|" + str(it.get("content_hash") or ""))
+                      if h not in cur_map:
+                          cur_map[h] = it
+                  cur_hashes = list(cur_map.keys())[:8000]
+                  cur_set = set(cur_hashes)
+
+                  if prev is None or not prev.get("known_hashes"):
+                      status = "first_scan"
+                      added_items = list(cur_map.values())[:15]
+                      added_cnt = len(cur_map)
+                      removed_cnt = 0
+                      summary = f"1ª varredura concluída: {len(cur_map)} itens catalogados{extra_note}."
+                      last_changed = now_ms
+                  else:
+                      prev_set = set(prev.get("known_hashes", []))
+                      added_keys = [h for h in cur_hashes if h not in prev_set]
+                      removed_cnt = len([h for h in prev_set if h not in cur_set])
+                      added_cnt = len(added_keys)
+                      if added_cnt > 0 or removed_cnt > 0:
+                          status = "updated"
+                          updated_count += 1
+                          added_items = [cur_map[h] for h in added_keys[:15]]
+                          parts = []
+                          if added_cnt > 0:
+                              parts.append(f"+{added_cnt} novo(s)")
+                          if removed_cnt > 0:
+                              parts.append(f"-{removed_cnt} removido(s)")
+                          summary = f"Atualizou: {', '.join(parts)}{extra_note}."
+                          last_changed = now_ms
+                          if auto_rebuild and added_cnt > 0:
+                              should_trigger_catalog = True
+                      else:
+                          status = "unchanged"
+                          added_items = list(cur_map.values())[:15] if stype == "github" else prev.get("new_items", [])[:15]
+                          summary = f"Sem novidades ({len(cur_map)} lista(s)/itens){extra_note}."
+                          last_changed = prev.get("last_changed_at", now_ms)
+
+                  out_sources.append({
+                      "id": sid,
+                      "name": name,
+                      "url": url,
+                      "type": stype,
+                      "auto_rebuild": auto_rebuild,
+                      "status": status,
+                      "total_items": len(cur_map),
+                      "added_count": added_cnt,
+                      "removed_count": removed_cnt,
+                      "summary": summary,
+                      "last_changed_at": last_changed,
+                      "new_items": added_items,
+                      "known_hashes": cur_hashes,
+                      "sub_lists_meta": cur_sub_meta
+                  })
+              except Exception as ex:
+                  out_sources.append({
+                      "id": sid,
+                      "name": name,
+                      "url": url,
+                      "type": stype,
+                      "auto_rebuild": auto_rebuild,
+                      "status": "offline",
+                      "total_items": prev.get("total_items", 0) if prev else 0,
+                      "added_count": 0,
+                      "removed_count": 0,
+                      "summary": f"Falha ao acessar fonte: {str(ex)[:110]}",
+                      "last_changed_at": prev.get("last_changed_at", 0) if prev else 0,
+                      "new_items": prev.get("new_items", []) if prev else [],
+                      "known_hashes": prev.get("known_hashes", []) if prev else []
+                  })
+
+          prev_history = []
+          if os.path.exists(report_path):
+              try:
+                  with open(report_path, encoding="utf-8") as pf:
+                      prev_history = json.load(pf).get("history") or []
+              except Exception:
+                  prev_history = []
+
+          run_errors = []
+          run_added_titles = []
+          run_added_total = 0
+          for os_it in out_sources:
+              if os_it.get("status") == "offline":
+                  run_errors.append(f"{os_it.get('name', 'Fonte')}: {os_it.get('summary', 'Falha de acesso')}")
+              ac = int(os_it.get("added_count") or 0)
+              if ac > 0:
+                  run_added_total += ac
+                  for ni in (os_it.get("new_items") or [])[:8]:
+                      nm = str(ni.get("name") or "").strip()
+                      if nm:
+                          run_added_titles.append(f"{os_it.get('name', '')}: {nm}")
+
+          brt_now = datetime.datetime.utcnow() - datetime.timedelta(hours=3)
+          run_status = "error" if (run_errors and len(run_errors) == len(out_sources)) else ("partial_error" if run_errors else "ok")
+          run_summary = (
+              f"Falha em {len(run_errors)} fonte(s)" if run_status == "error"
+              else (f"+{run_added_total} adicionado(s) em {updated_count} fonte(s)" if run_added_total > 0 else f"{len(out_sources)} fonte(s) verificada(s) • sem novidades")
+          )
+          new_hist_entry = {
+              "date_brt": brt_now.strftime("%d/%m %H:%M BRT"),
+              "status": run_status,
+              "updated_count": updated_count,
+              "added_total": run_added_total,
+              "added_titles": run_added_titles[:12],
+              "errors": run_errors[:6],
+              "summary": run_summary
+          }
+          history_list = ([new_hist_entry] + prev_history)[:10]
+
+          report = {
+              "checked_at": now_ms,
+              "last_checked_brt": brt_now.strftime("%d/%m/%Y %H:%M BRT"),
+              "total_watched": len(out_sources),
+              "updated_count": updated_count,
+              "auto_triggered_catalog": should_trigger_catalog,
+              "sources": out_sources,
+              "history": history_list
+          }
+          os.makedirs("rel_repo/catalog", exist_ok=True)
+          with open(report_path, "w", encoding="utf-8") as f:
+              json.dump(report, f, ensure_ascii=False, indent=2)
+          print(f"Monitor de Fontes OK: {len(out_sources)} vigiada(s) | {updated_count} atualizada(s) | auto_rebuild={should_trigger_catalog}")
+
+          if should_trigger_catalog:
+              tok = os.environ.get("RELEASES_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+              if tok:
+                  try:
+                      req = urllib.request.Request(
+                          "https://api.github.com/repos/SalazarRj/HarpiaPlay/actions/workflows/update-catalog.yml/dispatches",
+                          data=json.dumps({"ref": "main"}).encode("utf-8"),
+                          method="POST",
+                          headers={
+                              "Authorization": f"Bearer {tok}",
+                              "Accept": "application/vnd.github+json",
+                              "Content-Type": "application/json",
+                              "User-Agent": "HarpiaPlay-Bot"
+                          }
+                      )
+                      with urllib.request.urlopen(req, timeout=10) as resp:
+                          print("Construtor de Catálogo disparado automaticamente! HTTP", resp.status)
+                  except Exception as ex:
+                      print("Aviso ao disparar update-catalog.yml:", ex)
+          PYEOF
+
+          cd rel_repo
+          git add catalog/watched_sources.json catalog/source_watch_report.json
+          if git diff --cached --quiet; then
+            echo "Sem alterações no Monitor de Fontes."
+          else
+            git commit -m "Robô Monitor de Fontes: atualizar relatório de novidades ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+          fi

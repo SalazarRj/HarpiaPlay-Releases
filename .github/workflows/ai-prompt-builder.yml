@@ -1,0 +1,150 @@
+name: Robô Analista de Melhorias (Prompt p/ IA)
+
+on:
+  schedule:
+    # Roda automaticamente todo dia às 09:00 (horário de Brasília / 12:00 UTC)
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  ai-prompt-builder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consolidar logs, feedbacks e falhas em um prompt pronto para IA
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "RELEASES_TOKEN não configurado nos Secrets."
+            exit 0
+          fi
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+          python3 - << 'PYEOF'
+          import datetime, json, os, time
+          from collections import Counter
+
+          def read_json(path, default):
+              if not os.path.exists(path):
+                  return default
+              try:
+                  with open(path, encoding="utf-8") as f:
+                      return json.load(f)
+              except Exception:
+                  return default
+
+          crash_data = read_json("rel_repo/catalog/crash_logs.json", {})
+          entries = crash_data.get("logs", []) if isinstance(crash_data, dict) else []
+          hotfix = read_json("rel_repo/catalog/channel_hotfix.json", {})
+          robot_rep = read_json("rel_repo/catalog/robot_report.json", {})
+          billing = read_json("rel_repo/catalog/billing_alerts.json", {})
+
+          crashes = []
+          feedbacks = []
+          for e in entries:
+              app_name = str(e.get("app", ""))
+              err_txt = str(e.get("error", ""))
+              if "[FEEDBACK]" in app_name.upper() or "[FEEDBACK" in err_txt.upper():
+                  feedbacks.append(e)
+              else:
+                  crashes.append(e)
+
+          # Agrupa crashes pela primeira linha da exceção
+          crash_groups = Counter()
+          crash_samples = {}
+          for c in crashes:
+              err = str(c.get("error", "")).strip()
+              first_line = err.splitlines()[0][:140] if err else "Erro desconhecido"
+              crash_groups[first_line] += 1
+              crash_samples.setdefault(first_line, {
+                  "app": c.get("app", "HarpiaPlay"),
+                  "version": c.get("version", "?"),
+                  "device": c.get("device", "?"),
+                  "snippet": "\n".join(err.splitlines()[:10])
+              })
+
+          now_str = datetime.datetime.utcnow().strftime("%d/%m/%Y %H:%M UTC")
+          lines = [
+              f"Analise o relatório automático do HarpiaPlay ({now_str}) e proponha/implemente as correções e melhorias prioritárias:",
+              ""
+          ]
+
+          lines.append(f"## 1. Erros e Fechamentos Reportados ({len(crashes)} registros, {len(crash_groups)} grupos únicos)")
+          if crash_groups:
+              for sig, cnt in crash_groups.most_common(6):
+                  sample = crash_samples[sig]
+                  lines.append(f"- [{cnt}x] {sample['app']} v{sample['version']} ({sample['device']}): {sig}")
+                  lines.append("```")
+                  lines.append(sample["snippet"])
+                  lines.append("```")
+          else:
+              lines.append("- Nenhum crash registrado até o momento.")
+
+          lines.append("")
+          lines.append(f"## 2. Feedbacks e Pedidos dos Clientes ({len(feedbacks)} registros)")
+          if feedbacks:
+              for fb in feedbacks[:10]:
+                  usr = fb.get("user", "Visitante")
+                  msg = str(fb.get("error", "")).replace("[FEEDBACK DO CLIENTE]", "").strip()
+                  lines.append(f"- ({usr}): {msg[:240]}")
+          else:
+              lines.append("- Nenhum feedback recebido ainda.")
+
+          lines.append("")
+          stats = hotfix.get("stats", {}) if isinstance(hotfix, dict) else {}
+          updates = hotfix.get("updates", []) if isinstance(hotfix, dict) else []
+          lines.append("## 3. Saúde dos Canais e Catálogo")
+          lines.append(
+              f"- Sentinela: {stats.get('online', 0)}/{stats.get('checked', 0)} canais online | "
+              f"{stats.get('healed', 0)} recuperados via backup | {stats.get('dedup_removed', 0)} duplicados removidos."
+          )
+          if updates:
+              healed_names = ", ".join(u.get("name", "?") for u in updates[:8])
+              lines.append(f"- Últimos canais trocados automaticamente: {healed_names}")
+          failed_cnt = len(robot_rep.get("failed_channels", [])) if isinstance(robot_rep, dict) else 0
+          lines.append(f"- Catálogo: {robot_rep.get('movies_count', 0)} filmes, {robot_rep.get('series_count', 0)} séries, {failed_cnt} canais reprovados no último build.")
+
+          lines.append("")
+          lines.append("## 4. Contas e Vencimentos")
+          lines.append(
+              f"- Usuários ativos: {billing.get('active_users', 0)}/{billing.get('total_users', 0)} | "
+              f"Vencem hoje: {len(billing.get('expiring_today', []))} | Em 3 dias: {len(billing.get('expiring_in_3_days', []))}"
+          )
+
+          lines.append("")
+          lines.append("Com base nisso, corrija primeiro qualquer crash acima, depois aplique as melhorias pedidas nos feedbacks e gere a próxima versão do TvAbertaBrasil.zip.")
+
+          prompt_text = "\n".join(lines)
+          payload = {
+              "generated_at": int(time.time() * 1000),
+              "generated_label": now_str,
+              "crashes_count": len(crashes),
+              "unique_crashes": len(crash_groups),
+              "feedbacks_count": len(feedbacks),
+              "healed_channels": stats.get("healed", 0),
+              "prompt": prompt_text
+          }
+          os.makedirs("rel_repo/catalog", exist_ok=True)
+          with open("rel_repo/catalog/ai_improvement_prompt.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, ensure_ascii=False, indent=2)
+          print(f"Prompt IA gerado com sucesso ({len(crashes)} crashes, {len(feedbacks)} feedbacks).")
+          PYEOF
+
+          cd rel_repo
+          git add catalog/ai_improvement_prompt.json
+          if git diff --cached --quiet; then
+            echo "Prompt IA sem alterações."
+          else
+            git commit -m "Robô Analista IA: atualizar prompt de melhorias ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+          fi

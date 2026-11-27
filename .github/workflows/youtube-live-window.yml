@@ -1,0 +1,25 @@
+name: Robô Janela de Jogos Ao Vivo (Unificado no Robô Central)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  redirect-to-central:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Redirecionar para o Robô Central de Jogos Ao Vivo
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+        run: |
+          echo "Este fluxo foi unificado no Robô Central de Jogos Ao Vivo (match-channel-linker.yml) para evitar conflitos."
+          if [ -n "$RELEASES_TOKEN" ]; then
+            curl -sS -X POST \
+              -H "Authorization: Bearer ${RELEASES_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/json" \
+              -d '{"ref":"main"}' \
+              "https://api.github.com/repos/SalazarRj/HarpiaPlay/actions/workflows/match-channel-linker.yml/dispatches" || true
+          fi

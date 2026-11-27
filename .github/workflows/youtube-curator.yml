@@ -1,0 +1,766 @@
+name: Robô Curador YouTube (Canais, Playlists, Filmes & Agenda)
+
+on:
+  schedule:
+    # Roda automaticamente todo dia às 05:00 (horário de Brasília / 08:00 UTC)
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  youtube-curator:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Curar vídeos, @canais, playlists e agenda de lives do YouTube
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "RELEASES_TOKEN não configurado nos Secrets."
+            exit 0
+          fi
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+          python3 - << 'PYEOF'
+          import datetime, json, os, re, time, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+
+          yt_json_path = "rel_repo/catalog/youtube_vod.json"
+          yt_m3u_path = "rel_repo/catalog/vod_youtube.m3u"
+          yt_live_m3u_path = "rel_repo/catalog/live_youtube.m3u"
+          schedule_path = "rel_repo/catalog/youtube_live_schedule.json"
+          history_path = "rel_repo/catalog/youtube_curator_history.json"
+          report_path = "rel_repo/catalog/youtube_curator_report.json"
+          sources_path = "rel_repo/catalog/sources.json"
+          yt_vod_raw_url = "https://raw.githubusercontent.com/SalazarRj/HarpiaPlay-Releases/main/catalog/vod_youtube.m3u"
+          yt_live_raw_url = "https://raw.githubusercontent.com/SalazarRj/HarpiaPlay-Releases/main/catalog/live_youtube.m3u"
+          api_key = (os.environ.get("YOUTUBE_API_KEY") or "").strip()
+
+          os.makedirs("rel_repo/catalog", exist_ok=True)
+          if not os.path.exists(yt_json_path):
+              with open(yt_json_path, "w", encoding="utf-8") as f:
+                  json.dump({"items": [], "channels": []}, f, ensure_ascii=False, indent=2)
+
+          with open(yt_json_path, encoding="utf-8") as f:
+              data = json.load(f)
+
+          items = data.get("items", []) if isinstance(data, dict) else []
+          channels = data.get("channels", []) if isinstance(data, dict) else []
+
+          # Inclui também os handles de esporte cadastrados em sources.json (com fallback padrão CazéTV / GOAT)
+          DEFAULT_SPORT_HANDLES = ["@CazeTV", "@cazetvdois", "@canalgoatbr"]
+          configured_handles = []
+          if os.path.exists(sources_path):
+              try:
+                  with open(sources_path, encoding="utf-8") as f:
+                      src_cfg = json.load(f)
+                  configured_handles = [str(x).strip() for x in (src_cfg.get("youtube_sport_handles") or []) if str(x).strip()]
+              except Exception:
+                  pass
+          for h in dict.fromkeys(configured_handles + DEFAULT_SPORT_HANDLES):
+              h_clean = h if h.startswith("@") else f"@{h.lstrip('@')}"
+              hu = f"https://www.youtube.com/{h_clean}"
+              if not any(str(c.get("url", "")).rstrip("/").lower().endswith("/" + h_clean.lower()) for c in channels):
+                  channels.append({
+                      "name": h_clean,
+                      "url": hu,
+                      "category": "Esportes",
+                      "min_minutes": 0,
+                      "blocked_words": "corte,shorts,trailer,melhores momentos",
+                      "monitor_live": True,
+                      "vod_enabled": False
+                  })
+
+          YT_ID_RE = re.compile(r'(?:v=|youtu\.be/|embed/|shorts/|live/)([A-Za-z0-9_-]{11})')
+          PL_ID_RE = re.compile(r'[?&]list=([A-Za-z0-9_-]+)')
+          UC_ID_RE = re.compile(r'youtube\.com/channel/(UC[A-Za-z0-9_-]{20,})')
+          CLEAN_NOISE_RE = re.compile(
+              r'(\bfilme completo\b|\bdublado\b|\blegendado\b|\bem portugu[eê]s\b|\bfull movie\b|\bhd\b|\bfhd\b|\b4k\b|\b1080p\b|\b720p\b|\|\s*.*$)',
+              re.IGNORECASE
+          )
+          ISO_DUR_RE = re.compile(r'PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?')
+
+          def http_get(url: str, timeout: int = 12) -> str:
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                      "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+                      "Cookie": "SOCS=CAI; CONSENT=YES+cb.20210328-17-p0.pt+FX+111"
+                  }
+              )
+              with urllib.request.urlopen(req, timeout=timeout) as r:
+                  return r.read().decode("utf-8", errors="ignore")
+
+          def clean_movie_title(t: str) -> str:
+              s = CLEAN_NOISE_RE.sub(" ", t or "")
+              s = re.sub(r'[\[\(\{][^\]\)\}]*[\]\)\}]', ' ', s)
+              s = re.sub(r'\s+[-–|:]\s*$', '', s)
+              s = re.sub(r'\s+', ' ', s).strip()
+              return s or (t or "").strip()
+
+          def parse_iso_seconds(dur: str) -> int:
+              m = ISO_DUR_RE.match(dur or "")
+              if not m:
+                  return 0
+              h = int(m.group(1) or 0)
+              mn = int(m.group(2) or 0)
+              sc = int(m.group(3) or 0)
+              return h * 3600 + mn * 60 + sc
+
+          def resolve_channel_id(url: str) -> str:
+              m = UC_ID_RE.search(url)
+              if m:
+                  return m.group(1)
+              try:
+                  html = http_get(url)
+                  for pat in (r'"channelId":"(UC[A-Za-z0-9_-]{20,})"', r'channel_id=(UC[A-Za-z0-9_-]{20,})'):
+                      fm = re.search(pat, html)
+                      if fm:
+                          return fm.group(1)
+              except Exception:
+                  pass
+              return ""
+
+          def fetch_playlist_title(playlist_id: str) -> str:
+              try:
+                  html = http_get(f"https://www.youtube.com/playlist?list={playlist_id}", timeout=10)
+                  m_og = re.search(r'<meta\s+property="og:title"\s+content="([^"]+)"', html)
+                  if m_og:
+                      t = m_og.group(1).replace(" - YouTube", "").strip()
+                      if t and not t.lower().startswith("youtube"):
+                          return t
+                  m_t = re.search(r'<title>([^<]+)</title>', html)
+                  if m_t:
+                      t = m_t.group(1).replace(" - YouTube", "").strip()
+                      if t and not t.lower().startswith("youtube"):
+                          return t
+              except Exception:
+                  pass
+              return ""
+
+          SERIES_NOISE_RE = re.compile(
+              r'(preview|pr[eé]via|trailer|teaser|destaque|destaques|resumo|corte|cortes|bastidores|recap|compilado|shorts|#shorts|making of|behind the scenes|\bost\b|\bmv\b|music video|clipe|entrevista|interview|highlights|melhores momentos)',
+              re.IGNORECASE
+          )
+
+          def clean_series_playlist_title(raw_t: str) -> str:
+              s = re.sub(r'\[[^\]]*\]', ' ', raw_t or '')
+              s = s.split('|')[0].strip()
+              s = re.sub(r'\s+', ' ', s).strip(' -–:|')
+              return s or (raw_t or '').strip()
+
+          def fetch_channel_playlists(channel_url: str, max_playlists: int = 12):
+              """Lê a aba /playlists pública de um @canal (ex: @WeTVPortuguese) e descobre cada playlist de série automaticamente."""
+              out = []
+              seen_pl = set()
+              try:
+                  base = channel_url.rstrip("/")
+                  html = http_get(f"{base}/playlists", timeout=14)
+                  init_obj = None
+                  for marker in ("var ytInitialData =", 'window["ytInitialData"] =', "ytInitialData ="):
+                      pos = html.find(marker)
+                      if pos != -1:
+                          brace = html.find("{", pos)
+                          if brace != -1:
+                              try:
+                                  init_obj, _ = json.JSONDecoder().raw_decode(html, brace)
+                                  break
+                              except Exception:
+                                  pass
+                  if init_obj:
+                      stack = [init_obj]
+                      while stack and len(out) < max_playlists:
+                          node = stack.pop()
+                          if isinstance(node, dict):
+                              # Formato clássico: gridPlaylistRenderer / playlistRenderer
+                              pr = node.get("gridPlaylistRenderer") or node.get("playlistRenderer")
+                              if isinstance(pr, dict):
+                                  pid = str(pr.get("playlistId") or "").strip()
+                                  runs = pr.get("title", {}).get("runs") or []
+                                  ptitle = "".join(str(r.get("text", "")) for r in runs).strip() or str(pr.get("title", {}).get("simpleText") or "").strip()
+                                  if pid and pid not in seen_pl and ptitle and not SERIES_NOISE_RE.search(ptitle):
+                                      seen_pl.add(pid)
+                                      out.append({"playlist_id": pid, "title": ptitle})
+                              # Formato novo (2025/2026): lockupViewModel
+                              lvm = node.get("lockupViewModel")
+                              if isinstance(lvm, dict) and lvm.get("contentType") == "LOCKUP_CONTENT_TYPE_PLAYLIST":
+                                  pid = str(lvm.get("contentId") or "").strip()
+                                  meta = (lvm.get("metadata") or {}).get("lockupMetadataViewModel") or {}
+                                  ptitle = str(((meta.get("title") or {}).get("content")) or "").strip()
+                                  if pid and pid not in seen_pl and ptitle and not SERIES_NOISE_RE.search(ptitle):
+                                      seen_pl.add(pid)
+                                      out.append({"playlist_id": pid, "title": ptitle})
+                              for v in node.values():
+                                  if isinstance(v, (dict, list)):
+                                      stack.append(v)
+                          elif isinstance(node, list):
+                              for el in reversed(node):
+                                  if isinstance(el, (dict, list)):
+                                      stack.append(el)
+              except Exception as ex:
+                  print(f"Channel playlists aviso ({channel_url}): {ex}")
+              return out
+
+          def fetch_playlist_page_videos(playlist_id: str, limit: int = 80):
+              """Lê a página pública da playlist (ytInitialData) para importar TODOS os episódios (não apenas 15 do RSS)."""
+              out = []
+              try:
+                  html = http_get(f"https://www.youtube.com/playlist?list={playlist_id}", timeout=14)
+                  init_obj = None
+                  for marker in ("var ytInitialData =", 'window["ytInitialData"] =', "ytInitialData ="):
+                      pos = html.find(marker)
+                      if pos != -1:
+                          brace = html.find("{", pos)
+                          if brace != -1:
+                              try:
+                                  init_obj, _ = json.JSONDecoder().raw_decode(html, brace)
+                                  break
+                              except Exception:
+                                  pass
+                  if init_obj:
+                      stack = [init_obj]
+                      seen = set()
+                      while stack and len(out) < limit:
+                          node = stack.pop()
+                          if isinstance(node, dict):
+                              pvr = node.get("playlistVideoRenderer")
+                              if isinstance(pvr, dict):
+                                  vid = str(pvr.get("videoId") or "").strip()
+                                  if vid and vid not in seen:
+                                      runs = pvr.get("title", {}).get("runs") or []
+                                      title = "".join(str(r.get("text", "")) for r in runs).strip()
+                                      if not title:
+                                          title = str(pvr.get("title", {}).get("simpleText") or "").strip()
+                                      if title and title not in ("[Private video]", "[Deleted video]", "Private video", "Deleted video"):
+                                          seen.add(vid)
+                                          out.append({"video_id": vid, "title": title})
+                              for v in node.values():
+                                  if isinstance(v, (dict, list)):
+                                      stack.append(v)
+                          elif isinstance(node, list):
+                              for el in reversed(node):
+                                  if isinstance(el, (dict, list)):
+                                      stack.append(el)
+              except Exception as ex:
+                  print(f"Playlist page aviso ({playlist_id}): {ex}")
+              return out
+
+          def fetch_rss_videos(feed_url: str):
+              out = []
+              try:
+                  xml_txt = http_get(feed_url)
+                  root = ET.fromstring(xml_txt)
+                  ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
+                  for entry in root.findall("a:entry", ns):
+                      vid = entry.findtext("yt:videoId", "", ns).strip()
+                      title = entry.findtext("a:title", "", ns).strip()
+                      if vid:
+                          out.append({"video_id": vid, "title": title})
+              except Exception as ex:
+                  print(f"RSS aviso ({feed_url}): {ex}")
+              return out
+
+          def api_filter_videos(video_ids, min_minutes: int):
+              if not api_key or not video_ids:
+                  return {v: {"ok": True} for v in video_ids}
+              res = {}
+              for idx in range(0, len(video_ids), 50):
+                  chunk = video_ids[idx:idx+50]
+                  u = (
+                      "https://www.googleapis.com/youtube/v3/videos"
+                      f"?part=contentDetails,status,snippet&id={','.join(chunk)}&key={api_key}"
+                  )
+                  try:
+                      obj = json.loads(http_get(u))
+                      for it in obj.get("items", []):
+                          vid = it.get("id", "")
+                          st = it.get("status", {})
+                          cd = it.get("contentDetails", {})
+                          sn = it.get("snippet", {})
+                          embeddable = st.get("embeddable", True)
+                          blocked_br = "BR" in (cd.get("regionRestriction", {}).get("blocked", []) or [])
+                          dur_s = parse_iso_seconds(cd.get("duration", ""))
+                          ok = bool(embeddable) and (not blocked_br) and (min_minutes <= 0 or dur_s >= min_minutes * 60)
+                          res[vid] = {"ok": ok, "title": sn.get("title", ""), "duration_s": dur_s}
+                  except Exception:
+                      for v in chunk:
+                          res.setdefault(v, {"ok": True})
+              return res
+
+          def fetch_api_playlist_videos(playlist_id: str, limit: int = 50):
+              out = []
+              if not api_key:
+                  return out
+              try:
+                  u = (
+                      "https://www.googleapis.com/youtube/v3/playlistItems"
+                      f"?part=snippet&maxResults={min(limit, 50)}&playlistId={playlist_id}&key={api_key}"
+                  )
+                  obj = json.loads(http_get(u))
+                  for it in obj.get("items", []):
+                      sn = it.get("snippet", {})
+                      vid = sn.get("resourceId", {}).get("videoId", "")
+                      title = sn.get("title", "")
+                      if vid and title not in ("Private video", "Deleted video"):
+                          out.append({"video_id": vid, "title": title})
+              except Exception as ex:
+                  print(f"API playlist aviso ({playlist_id}): {ex}")
+              return out
+
+          LENGTH_SEC_RE = re.compile(r'"lengthSeconds"\s*:\s*"(\d+)"')
+
+          def probe_video_duration_sec(vid: str) -> int:
+              try:
+                  html = http_get(f"https://www.youtube.com/watch?v={vid}", timeout=12)
+                  m = LENGTH_SEC_RE.search(html)
+                  if m:
+                      return int(m.group(1))
+              except Exception:
+                  pass
+              return -1
+
+          def check_oembed(vid: str):
+              watch_url = f"https://www.youtube.com/watch?v={vid}"
+              api = f"https://www.youtube.com/oembed?url={urllib.parse.quote(watch_url, safe='')}&format=json"
+              try:
+                  obj = json.loads(http_get(api, timeout=8))
+                  title = str(obj.get("title", "")).strip()
+              except Exception:
+                  return False, ""
+              try:
+                  embed_html = http_get(f"https://www.youtube.com/embed/{vid}", timeout=8)
+                  if '"playableInEmbed":false' in embed_html or '"EMBEDDING_DISABLED"' in embed_html:
+                      return False, ""
+              except Exception:
+                  pass
+              return True, title
+
+          existing_by_vid = {}
+          for it in items:
+              if isinstance(it, dict):
+                  vid = str(it.get("video_id") or (YT_ID_RE.search(it.get("url", "")) or [None, ""])[1]).strip()
+                  if vid:
+                      existing_by_vid[vid] = it
+
+          added_titles = []
+          scheduled_lives = []
+          now_utc = datetime.datetime.utcnow()
+          today_brt_start = now_utc - datetime.timedelta(hours=3)
+          end_window_ms = int((time.time() + 26 * 3600) * 1000)
+
+          # 1. Processa @canais e playlists cadastrados
+          for ch in channels:
+              if not isinstance(ch, dict):
+                  continue
+              ch_url = str(ch.get("url", "")).strip()
+              if not ch_url.lower().startswith("http"):
+                  continue
+              ch_name = str(ch.get("name") or ch_url).strip()
+              cat = str(ch.get("category") or "Ação").strip() or "Ação"
+              min_min = int(ch.get("min_minutes", 0) or 0)
+              vod_enabled = bool(ch.get("vod_enabled", True))
+              monitor_live = bool(ch.get("monitor_live", False))
+              blocked_raw = str(ch.get("blocked_words", "trailer,corte,melhores momentos,#shorts"))
+              blocked = [w.strip().lower() for w in blocked_raw.split(",") if w.strip()]
+
+              pl_m = PL_ID_RE.search(ch_url)
+              cid = str(ch.get("channel_id") or "").strip()
+              if not pl_m and not cid:
+                  cid = resolve_channel_id(ch_url)
+                  if cid:
+                      ch["channel_id"] = cid
+
+              if vod_enabled:
+                  is_series_ch = str(ch.get("content_type") or "movies").lower() == "series"
+                  # Se o usuário colou um @canal inteiro (ex: @WeTVPortuguese) como Série, lê a aba /playlists e importa CADA playlist como uma série separada!
+                  if is_series_ch and not pl_m:
+                      ch_pls = fetch_channel_playlists(ch_url, max_playlists=12)
+                      print(f"Canal de séries {ch_name}: {len(ch_pls)} playlist(s) descoberta(s).")
+                      season_num = max(1, int(ch.get("season_number") or 1))
+                      for pl_info in ch_pls:
+                          pl_id = pl_info["playlist_id"]
+                          pl_title = clean_series_playlist_title(pl_info["title"])
+                          pl_vids = fetch_api_playlist_videos(pl_id, 60) if api_key else (fetch_playlist_page_videos(pl_id, 60) or fetch_rss_videos(f"https://www.youtube.com/feeds/videos.xml?playlist_id={pl_id}"))
+                          ep_n = 0
+                          for c in pl_vids:
+                              vid = c["video_id"]
+                              raw_t = (c.get("title") or "").strip()
+                              if not raw_t or SERIES_NOISE_RE.search(raw_t):
+                                  continue
+                              ep_n += 1
+                              if vid in existing_by_vid:
+                                  continue
+                              ep_clean = re.sub(r'\s+', ' ', raw_t).strip()[:70]
+                              cleaned = f"{pl_title} S{season_num:02d}E{ep_n:02d} - {ep_clean}"
+                              existing_by_vid[vid] = {
+                                  "video_id": vid,
+                                  "url": f"https://www.youtube.com/watch?v={vid}",
+                                  "title": cleaned,
+                                  "category": cat,
+                                  "source_channel": pl_title,
+                                  "online": True
+                              }
+                              added_titles.append(cleaned)
+                      # Pula o fluxo de RSS único de 15 uploads para não misturar previews/trailers!
+                      cand = []
+                  else:
+                      cand = []
+                  if pl_m:
+                      pl_id = pl_m.group(1)
+                      if "youtube.com/" in ch_name.lower() or "playlist?list=" in ch_name.lower() or ch_name.startswith("http"):
+                          real_pl_title = fetch_playlist_title(pl_id)
+                          if real_pl_title:
+                              old_bad_name = ch_name
+                              ch_name = real_pl_title
+                              ch["name"] = real_pl_title
+                              # Corrige retroativamente episódios já importados com o link no título!
+                              for ex_vid, ex_it in existing_by_vid.items():
+                                  ex_t = str(ex_it.get("title") or "")
+                                  if ex_t.startswith(old_bad_name) or "youtube.com/playlist" in ex_t.lower():
+                                      suffix = re.sub(r'^.*?(S\d+E\d+)', r'\1', ex_t)
+                                      if suffix != ex_t:
+                                          ex_it["title"] = f"{real_pl_title} {suffix}"
+                                      ex_it["source_channel"] = real_pl_title
+                      cand = fetch_api_playlist_videos(pl_id, 80) if api_key else (fetch_playlist_page_videos(pl_id, 80) or fetch_rss_videos(f"https://www.youtube.com/feeds/videos.xml?playlist_id={pl_id}"))
+                  elif cid and not is_series_ch:
+                      if api_key and cid.startswith("UC"):
+                          uploads_pl = "UU" + cid[2:]
+                          cand = fetch_api_playlist_videos(uploads_pl, 50)
+                      if not cand:
+                          cand = fetch_rss_videos(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}")
+
+                  is_series_mode = str(ch.get("content_type") or "movies").lower() == "series"
+                  season_num = max(1, int(ch.get("season_number") or 1))
+                  new_cands = [c for c in cand if c["video_id"] not in existing_by_vid]
+                  meta_map = api_filter_videos([c["video_id"] for c in new_cands], min_min) if api_key else {}
+                  for ep_idx, c in enumerate(new_cands, start=1):
+                      vid = c["video_id"]
+                      raw_t = (meta_map.get(vid, {}).get("title") or c.get("title") or "").strip()
+                      if is_series_mode and SERIES_NOISE_RE.search(raw_t):
+                          continue
+                      if not is_series_mode and any(bw in raw_t.lower() for bw in blocked):
+                          continue
+                      if api_key and not meta_map.get(vid, {}).get("ok", True):
+                          continue
+                      dur_s = int(meta_map.get(vid, {}).get("duration_s", -1) or -1)
+                      if min_min > 0 and dur_s < 0:
+                          dur_s = probe_video_duration_sec(vid)
+                      if min_min > 0 and 0 <= dur_s < (min_min * 60):
+                          print(f"Ignorado (curto {dur_s}s < {min_min}min): {raw_t[:60]}")
+                          continue
+                      cleaned = clean_movie_title(raw_t)
+                      if is_series_mode:
+                          ep_clean = re.sub(r'\s+', ' ', raw_t).strip()[:70]
+                          cleaned = f"{ch_name} S{season_num:02d}E{ep_idx:02d} - {ep_clean}"
+                      entry = {
+                          "video_id": vid,
+                          "url": f"https://www.youtube.com/watch?v={vid}",
+                          "title": cleaned,
+                          "category": cat,
+                          "source_channel": ch_name,
+                          "online": True,
+                          **({"duration_s": dur_s} if dur_s >= 0 else {})
+                      }
+                      existing_by_vid[vid] = entry
+                      added_titles.append(cleaned)
+
+              # Pré-checagem de Agenda de Lives/Jogos de hoje para canais com monitor_live = true
+              if monitor_live and cid:
+                  if api_key:
+                      for ev_type in ("live", "upcoming"):
+                          try:
+                              su = (
+                                  "https://www.googleapis.com/youtube/v3/search"
+                                  f"?part=snippet&channelId={cid}&eventType={ev_type}&type=video&maxResults=5&key={api_key}"
+                              )
+                              sobj = json.loads(http_get(su))
+                              vids = [x.get("id", {}).get("videoId", "") for x in sobj.get("items", []) if x.get("id", {}).get("videoId")]
+                              if vids:
+                                  vu = (
+                                      "https://www.googleapis.com/youtube/v3/videos"
+                                      f"?part=snippet,liveStreamingDetails&id={','.join(vids)}&key={api_key}"
+                                  )
+                                  vobj = json.loads(http_get(vu))
+                                  for vx in vobj.get("items", []):
+                                      vid = vx.get("id", "")
+                                      sn = vx.get("snippet", {})
+                                      ld = vx.get("liveStreamingDetails", {})
+                                      start_iso = ld.get("actualStartTime") or ld.get("scheduledStartTime") or ""
+                                      start_ms = 0
+                                      time_brt = "Hoje"
+                                      if start_iso:
+                                          try:
+                                              dt = datetime.datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
+                                              start_ms = int(dt.timestamp() * 1000)
+                                              brt = dt - datetime.timedelta(hours=3)
+                                              time_brt = brt.strftime("%H:%M")
+                                          except Exception:
+                                              pass
+                                      if start_ms == 0 or start_ms <= end_window_ms:
+                                          scheduled_lives.append({
+                                              "video_id": vid,
+                                              "url": f"https://www.youtube.com/watch?v={vid}",
+                                              "title": sn.get("title", ch_name),
+                                              "channel_name": ch_name,
+                                              "channel_url": ch_url,
+                                              "channel_id": cid,
+                                              "category": cat,
+                                              "scheduled_start_ms": start_ms,
+                                              "time_brt": time_brt,
+                                              "is_live": ev_type == "live"
+                                          })
+                          except Exception as ex:
+                              print(f"Live schedule aviso ({ch_name}/{ev_type}): {ex}")
+                  else:
+                      # Sem API Key: lê /streams (ytInitialData) e fallback /live (ytInitialPlayerResponse) para título real + horário BRT
+                      try:
+                          streams_html = http_get(f"{ch_url.rstrip('/')}/streams", timeout=12)
+                          init_obj = None
+                          for marker in ("var ytInitialData =", 'window["ytInitialData"] =', "ytInitialData ="):
+                              pos = streams_html.find(marker)
+                              if pos != -1:
+                                  brace = streams_html.find("{", pos)
+                                  if brace != -1:
+                                      try:
+                                          init_obj, _ = json.JSONDecoder().raw_decode(streams_html, brace)
+                                          break
+                                      except Exception:
+                                          pass
+                          found_vids = set()
+                          if init_obj:
+                              stack = [init_obj]
+                              while stack:
+                                  node = stack.pop()
+                                  if isinstance(node, dict):
+                                      vr = node.get("videoRenderer") or node.get("gridVideoRenderer")
+                                      if isinstance(vr, dict):
+                                          vid = str(vr.get("videoId") or "").strip()
+                                          if vid and vid not in found_vids:
+                                              title_runs = vr.get("title", {}).get("runs") or []
+                                              v_title = "".join(str(r.get("text", "")) for r in title_runs).strip()
+                                              if not v_title:
+                                                  v_title = str(vr.get("title", {}).get("simpleText") or "").strip()
+                                              upcoming_data = vr.get("upcomingEventData") or {}
+                                              start_ts_str = str(upcoming_data.get("startTime") or "").strip()
+                                              badges_json = json.dumps((vr.get("badges") or []) + (vr.get("thumbnailOverlays") or [])).upper()
+                                              is_live_now = '"STYLE": "LIVE"' in badges_json or '"STYLE":"LIVE"' in badges_json or '"BADGE_STYLE_TYPE_LIVE_NOW"' in badges_json
+                                              is_upcoming = bool(start_ts_str) or '"STYLE": "UPCOMING"' in badges_json or '"STYLE":"UPCOMING"' in badges_json
+                                              if is_live_now or is_upcoming:
+                                                  start_ms = 0
+                                                  time_brt = "AO VIVO" if is_live_now else "Hoje"
+                                                  today_brt_str = (datetime.datetime.utcnow() - datetime.timedelta(hours=3)).strftime("%Y-%m-%d")
+                                                  is_same_day_brt = True
+                                                  if start_ts_str.isdigit():
+                                                      start_sec = int(start_ts_str)
+                                                      start_ms = start_sec * 1000
+                                                      if start_sec > time.time() + 120:
+                                                          is_live_now = False
+                                                      brt_dt = datetime.datetime.utcfromtimestamp(start_sec) - datetime.timedelta(hours=3)
+                                                      is_same_day_brt = (brt_dt.strftime("%Y-%m-%d") == today_brt_str)
+                                                      time_brt = "AO VIVO" if is_live_now else (brt_dt.strftime("%H:%M") if is_same_day_brt else brt_dt.strftime("%d/%m %H:%M"))
+                                                  if is_live_now or (start_ms > 0 and is_same_day_brt):
+                                                      found_vids.add(vid)
+                                                      scheduled_lives.append({
+                                                          "video_id": vid,
+                                                          "url": f"https://www.youtube.com/watch?v={vid}",
+                                                          "title": v_title or f"Transmissão {ch_name}",
+                                                          "channel_name": ch_name,
+                                                          "channel_url": ch_url,
+                                                          "channel_id": cid,
+                                                          "category": cat,
+                                                          "scheduled_start_ms": start_ms,
+                                                          "time_brt": time_brt,
+                                                          "is_live": is_live_now
+                                                      })
+                                      for val in node.values():
+                                          if isinstance(val, (dict, list)):
+                                              stack.append(val)
+                                  elif isinstance(node, list):
+                                      for el in node:
+                                          if isinstance(el, (dict, list)):
+                                              stack.append(el)
+                          if not found_vids:
+                              try:
+                                  live_html = http_get(f"{ch_url.rstrip('/')}/live", timeout=10)
+                                  m_pr = re.search(r'var ytInitialPlayerResponse\s*=\s*', live_html)
+                                  if m_pr:
+                                      b2 = live_html.find("{", m_pr.end())
+                                      if b2 != -1:
+                                          pr_obj, _ = json.JSONDecoder().raw_decode(live_html, b2)
+                                          vd = pr_obj.get("videoDetails") or {}
+                                          l_vid = str(vd.get("videoId") or "").strip()
+                                          l_title = str(vd.get("title") or "").strip()
+                                          l_upcoming = bool(vd.get("isUpcoming"))
+                                          l_live = bool(vd.get("isLive")) and (not l_upcoming)
+                                          if l_vid and l_title and l_live:
+                                              scheduled_lives.append({
+                                                  "video_id": l_vid,
+                                                  "url": f"https://www.youtube.com/watch?v={l_vid}",
+                                                  "title": l_title,
+                                                  "channel_name": ch_name,
+                                                  "channel_url": ch_url,
+                                                  "channel_id": cid,
+                                                  "category": cat,
+                                                  "scheduled_start_ms": 0,
+                                                  "time_brt": "AO VIVO",
+                                                  "is_live": True
+                                              })
+                              except Exception:
+                                  pass
+                      except Exception as ex:
+                          print(f"Aviso ao ler /streams de {ch_name}: {ex}")
+
+          # 2. Valida acervo VOD acumulado e gera vod_youtube.m3u
+          ch_min_by_name = {}
+          for _c in channels:
+              if isinstance(_c, dict):
+                  _cn = str(_c.get("name") or "").strip().lower()
+                  _cm = int(_c.get("min_minutes", 0) or 0)
+                  if _cn and _cm > 0:
+                      ch_min_by_name[_cn] = _cm
+
+          valid_items = []
+          seen_norm_titles = set()
+          removed_cnt = 0
+          categories = set()
+          for vid, it in existing_by_vid.items():
+              raw_existing_t = str(it.get("title") or "").strip()
+              # Limpeza retroativa de prévias/destaques/trailers antigos em séries
+              if re.search(r'\bS\d{1,2}E\d{1,3}\b', raw_existing_t, re.IGNORECASE) and SERIES_NOISE_RE.search(raw_existing_t):
+                  removed_cnt += 1
+                  continue
+              # Limpeza retroativa de Shorts / vídeos abaixo da duração mínima da fonte
+              src_key = str(it.get("source_channel") or "").strip().lower()
+              req_min = ch_min_by_name.get(src_key, 0)
+              if req_min > 0:
+                  ex_dur = int(it.get("duration_s", -1) if it.get("duration_s") is not None else -1)
+                  if ex_dur < 0:
+                      ex_dur = probe_video_duration_sec(vid)
+                      if ex_dur >= 0:
+                          it["duration_s"] = ex_dur
+                  if 0 <= ex_dur < (req_min * 60):
+                      print(f"Removido retroativamente (curto {ex_dur}s < {req_min}min): {raw_existing_t[:60]}")
+                      removed_cnt += 1
+                      continue
+              ok, otitle = check_oembed(vid)
+              if not ok:
+                  removed_cnt += 1
+                  continue
+              title = raw_existing_t or clean_movie_title(otitle) or f"Filme {vid}"
+              # Limpa títulos antigos de séries que ficaram com '|' ou '【...】' antes de S01E01
+              m_ser = re.match(r'^(.*?)\s+(S\d{1,2}E\d{1,3}.*)$', title, re.IGNORECASE)
+              if m_ser and ('|' in m_ser.group(1) or '【' in m_ser.group(1) or '[' in m_ser.group(1)):
+                  clean_s = clean_series_playlist_title(m_ser.group(1))
+                  title = f"{clean_s} {m_ser.group(2)}"
+                  it["source_channel"] = clean_s
+              cat = str(it.get("category") or "Ação").strip() or "Ação"
+              it["video_id"] = vid
+              it["url"] = f"https://www.youtube.com/watch?v={vid}"
+              norm_t = re.sub(r'[^a-z0-9]', '', title.lower())
+              if norm_t and norm_t in seen_norm_titles:
+                  continue
+              if norm_t:
+                  seen_norm_titles.add(norm_t)
+              it["title"] = title
+              it["category"] = cat
+              it["online"] = True
+              categories.add(cat)
+              valid_items.append(it)
+              time.sleep(0.05)
+
+          valid_items.sort(key=lambda x: (x["category"].lower(), x["title"].lower()))
+          data["items"] = valid_items
+          data["channels"] = [c for c in channels if c.get("vod_enabled", True) or c.get("monitor_live", False)]
+          with open(yt_json_path, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+
+          with open(yt_m3u_path, "w", encoding="utf-8") as f:
+              f.write("#EXTM3U\n")
+              for it in valid_items:
+                  cat = it["category"].replace('"', "'")
+                  f.write(f'#EXTINF:-1 group-title="{cat}",{it["title"]}\n{it["url"]}\n')
+
+          # 3. Agenda de lives (youtube_live_schedule.json e live_youtube.m3u) agora é exclusiva do Robô Central de Jogos (evita sobrescrita da madrugada!)
+          now_ms = int(time.time() * 1000)
+          active_lives = [ev for ev in scheduled_lives if ev.get("is_live") and ev.get("video_id")]
+
+          # 4. Vincula listas em sources.json automaticamente se houver itens
+          if os.path.exists(sources_path):
+              try:
+                  with open(sources_path, encoding="utf-8") as f:
+                      src_cfg = json.load(f)
+                  changed_src = False
+                  if valid_items and yt_vod_raw_url not in src_cfg.get("vod_lists", []):
+                      src_cfg.setdefault("vod_lists", []).append(yt_vod_raw_url)
+                      src_cfg["vod_version"] = now_ms
+                      changed_src = True
+                  if (active_lives or scheduled_lives) and yt_live_raw_url not in (src_cfg.get("live_lists") or []):
+                      src_cfg.setdefault("live_lists", []).append(yt_live_raw_url)
+                      src_cfg["live_version"] = now_ms
+                      changed_src = True
+                  if changed_src:
+                      with open(sources_path, "w", encoding="utf-8") as f:
+                          json.dump(src_cfg, f, ensure_ascii=False, indent=2)
+              except Exception:
+                  pass
+
+          # 5. Atualiza histórico acumulativo + relatório
+          hist = []
+          if os.path.exists(history_path):
+              try:
+                  with open(history_path, encoding="utf-8") as f:
+                      hist = json.load(f).get("runs", [])
+              except Exception:
+                  hist = []
+          run_entry = {
+              "timestamp": now_ms,
+              "date_utc": now_utc.strftime("%d/%m %H:%M UTC"),
+              "mode": "YouTube Data API v3" if api_key else "Feed RSS Oficial",
+              "added_count": len(added_titles),
+              "added_sample": added_titles[:8],
+              "removed_count": removed_cnt,
+              "total_online": len(valid_items),
+              "scheduled_lives": len(scheduled_lives),
+              "active_lives": len(active_lives)
+          }
+          hist = ([run_entry] + hist)[:20]
+          with open(history_path, "w", encoding="utf-8") as f:
+              json.dump({"runs": hist}, f, ensure_ascii=False, indent=2)
+
+          report = {
+              "checked_at": now_ms,
+              "mode": run_entry["mode"],
+              "total": len(existing_by_vid),
+              "online": len(valid_items),
+              "added": len(added_titles),
+              "removed": removed_cnt,
+              "categories_count": len(categories),
+              "channels_count": len(data["channels"]),
+              "scheduled_lives": len(scheduled_lives),
+              "active_lives": len(active_lives)
+          }
+          with open(report_path, "w", encoding="utf-8") as f:
+              json.dump(report, f, ensure_ascii=False, indent=2)
+          print("Curador YouTube concluído:", json.dumps(report, ensure_ascii=False))
+          PYEOF
+
+          cd rel_repo
+          git add catalog/youtube_vod.json catalog/vod_youtube.m3u catalog/youtube_curator_history.json catalog/youtube_curator_report.json catalog/sources.json 2>/dev/null || git add catalog/youtube_curator_report.json
+          if git diff --cached --quiet; then
+            echo "Curador YouTube sem alterações."
+          else
+            git commit -m "Robô Curador YouTube: acervo, agenda de lives e histórico ($(date -u +'%Y-%m-%d'))"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+            echo "Disparando Construtor de Catálogo SQLite (update-catalog.yml) automaticamente..."
+            curl -sS -X POST               -H "Authorization: Bearer ${RELEASES_TOKEN}"               -H "Accept: application/vnd.github+json"               -H "Content-Type: application/json"               -d '{"ref":"main"}'               "https://api.github.com/repos/SalazarRj/HarpiaPlay/actions/workflows/update-catalog.yml/dispatches" || true
+          fi

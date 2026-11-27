@@ -1,0 +1,930 @@
+name: Robô Central de Jogos Ao Vivo
+
+on:
+  schedule:
+    # Roda a cada 30 min das 09h às 00h59 BRT (12h-03h59 UTC) + 06h BRT; fora do horário encerra em 2s!
+    - cron: '*/30 12-23,0-3 * * *'
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  match-channel-linker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Centralizador de Canais Esportivos + Lives Oficiais + Validação Real de Jogos
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "RELEASES_TOKEN não configurado."
+            exit 0
+          fi
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+          python3 - << 'PYEOF'
+          import concurrent.futures
+          import datetime
+          import gzip
+          import json
+          import os
+          import re
+          import time
+          import unicodedata
+          import urllib.parse
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          rel = "rel_repo"
+          sources_path = os.path.join(rel, "catalog", "sources.json")
+          hub_path = os.path.join(rel, "catalog", "sports_channels_hub.json")
+          m3u_path = os.path.join(rel, "catalog", "live_ready.m3u")
+          yt_live_m3u_path = os.path.join(rel, "catalog", "live_youtube.m3u")
+          yt_live_raw_url = "https://raw.githubusercontent.com/SalazarRj/HarpiaPlay-Releases/main/catalog/live_youtube.m3u"
+          epg_gz_path = os.path.join(rel, "catalog", "epg.xml.gz")
+          epg_xml_path = os.path.join(rel, "catalog", "epg.xml")
+          yt_sched_path = os.path.join(rel, "catalog", "youtube_live_schedule.json")
+          overrides_path = os.path.join(rel, "catalog", "match_overrides.json")
+          out_path = os.path.join(rel, "catalog", "daily_matches_verified.json")
+
+          now_utc = datetime.datetime.utcnow()
+          now_brt = now_utc - datetime.timedelta(hours=3)
+          now_ms = int(time.time() * 1000)
+          today_brt_str = now_brt.strftime("%Y-%m-%d")
+          today_espn_str = now_brt.strftime("%Y%m%d")
+
+          LEAGUE_MAP = {
+              "bra.1": ("soccer/bra.1", "Brasileirão Série A", ["Premiere", "Sportv", "Globo", "CazéTV"]),
+              "bra.2": ("soccer/bra.2", "Brasileirão Série B", ["Sportv", "Premiere", "Band"]),
+              "bra.copa_do_brazil": ("soccer/bra.copa_do_brazil", "Copa do Brasil", ["Sportv", "Premiere", "Globo"]),
+              "conmebol.libertadores": ("soccer/conmebol.libertadores", "Libertadores", ["ESPN", "Paramount", "Globo"]),
+              "conmebol.sudamericana": ("soccer/conmebol.sudamericana", "Sul-Americana", ["ESPN", "Paramount", "SBT"]),
+              "eng.1": ("soccer/eng.1", "Premier League", ["ESPN", "ESPN 2"]),
+              "esp.1": ("soccer/esp.1", "La Liga", ["ESPN 2", "ESPN 3", "ESPN 4", "ESPN"]),
+              "ita.1": ("soccer/ita.1", "Serie A (Itália)", ["ESPN 4", "ESPN 2", "ESPN"]),
+              "ger.1": ("soccer/ger.1", "Bundesliga", ["Canal GOAT", "CazéTV", "Sportv"]),
+              "fra.1": ("soccer/fra.1", "Ligue 1", ["CazéTV", "ESPN 3", "ESPN 4"]),
+              "uefa.champions": ("soccer/uefa.champions", "Champions League", ["TNT", "SBT", "Max"]),
+              "uefa.europa": ("soccer/uefa.europa", "Europa League", ["CazéTV", "Band"]),
+              "por.1": ("soccer/por.1", "Liga Portugal", ["ESPN"]),
+              "arg.1": ("soccer/arg.1", "Campeonato Argentino", ["ESPN"]),
+              "usa.1": ("soccer/usa.1", "MLS", ["Apple TV", "ESPN"]),
+              "nba": ("basketball/nba", "NBA", ["ESPN", "Band", "Prime"]),
+              "nfl": ("football/nfl", "NFL", ["ESPN", "RedeTV"]),
+          }
+          DEFAULT_LEAGUES = [
+              "bra.1", "bra.2", "bra.copa_do_brazil", "conmebol.libertadores", "conmebol.sudamericana",
+              "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "uefa.europa"
+          ]
+          MULTI_FEED_BRANDS = ("premiere", "sportv", "espn", "paramount", "dazn", "combate", "band sports", "tnt")
+          NON_SPORTS_EXCLUSIONS = (
+              "novela", "novelas", "series", "serie", "globonews", "bandnews", "record news", "recordnews",
+              "cnn", "viva", "gnt", "multishow", "kids", "cartoon",
+              "united states", "(us)", " usa", "west (", "east (", "uk ", "(uk)", "spain", "mexico",
+              "argentina", "colombia", "chile", "peru", "uruguay", "ecuador", "venezuela", "arabic",
+              "france", "germany", "italy", "undefined"
+          )
+
+          def norm_txt(s: str) -> str:
+              nfkd = unicodedata.normalize("NFKD", s or "")
+              ascii_s = "".join(c for c in nfkd if not unicodedata.combining(c))
+              return re.sub(r'[^a-z0-9 ]+', ' ', ascii_s.lower()).strip()
+
+          def compact_txt(s: str) -> str:
+              return re.sub(r'[^a-z0-9]+', '', norm_txt(s))
+
+          def is_yt_url(u: str) -> bool:
+              low = (u or "").lower()
+              return "youtube.com" in low or "youtu.be" in low
+
+          def http_get(url: str, timeout: int = 10) -> str:
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                      "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+                      "Cookie": "SOCS=CAI; CONSENT=YES+cb.20210328-17-p0.pt+FX+111"
+                  }
+              )
+              with urllib.request.urlopen(req, timeout=timeout) as r:
+                  return r.read().decode("utf-8", errors="ignore")
+
+          def display_name_for_handle(h: str) -> str:
+              low = h.lower().lstrip("@")
+              if low == "cazetv":
+                  return "CazéTV"
+              if low == "cazetvdois":
+                  return "CazéTV 2"
+              if low == "canalgoatbr":
+                  return "Canal GOAT"
+              if low == "sbt":
+                  return "SBT"
+              return h.lstrip("@")
+
+          # =====================================================================
+          # PASSO 1: CENTRALIZADOR DE CANAIS ESPORTIVOS (catalog/sports_channels_hub.json)
+          # =====================================================================
+          DEFAULT_HUB = {
+              "_doc": "Centralizador oficial de canais para Jogos ao Vivo. Edite brand_priority_urls para fixar links prioritarios ou blocked_url_patterns para bloquear fornecedores lentos.",
+              "sport_handles": ["@CazeTV", "@cazetvdois", "@canalgoatbr"],
+              "channel_ids": {"@CazeTV": "UCZiYbVptd3PVPf4f6eR6UaQ", "@canalgoatbr": "UC_oToDrJ6uca7d1dFVBmLtg"},
+              "youtube_official_brands": ["cazetv", "cazetv 2", "canal goat", "sbt"],
+              "brand_priority_urls": {},
+              "blocked_url_patterns": []
+          }
+          hub = dict(DEFAULT_HUB)
+          hub_existed = os.path.exists(hub_path)
+          if hub_existed:
+              try:
+                  with open(hub_path, encoding="utf-8") as f:
+                      loaded_hub = json.load(f)
+                  if isinstance(loaded_hub, dict):
+                      hub.update(loaded_hub)
+              except Exception:
+                  pass
+          else:
+              os.makedirs(os.path.dirname(hub_path), exist_ok=True)
+              with open(hub_path, "w", encoding="utf-8") as f:
+                  json.dump(hub, f, ensure_ascii=False, indent=2)
+
+          yt_official_brands = {compact_txt(b) for b in (hub.get("youtube_official_brands") or DEFAULT_HUB["youtube_official_brands"])}
+          brand_priority_urls = hub.get("brand_priority_urls") or {}
+          blocked_patterns = [str(p).lower().strip() for p in (hub.get("blocked_url_patterns") or []) if str(p).strip()]
+
+          def is_blocked_url(u: str) -> bool:
+              low = (u or "").lower()
+              return any(p in low for p in blocked_patterns)
+
+          # Carrega sources.json (ligas + handles esportivos extras)
+          active_leagues = list(DEFAULT_LEAGUES)
+          configured_handles = list(hub.get("sport_handles") or DEFAULT_HUB["sport_handles"])
+          src_obj = {}
+          if os.path.exists(sources_path):
+              try:
+                  with open(sources_path, encoding="utf-8") as f:
+                      src_obj = json.load(f)
+                  if src_obj.get("sport_leagues"):
+                      active_leagues = src_obj["sport_leagues"]
+                  for h in (src_obj.get("youtube_sport_handles") or []):
+                      hs = str(h).strip()
+                      if hs:
+                          configured_handles.append(hs)
+              except Exception:
+                  pass
+          sport_handles = list(dict.fromkeys(
+              (h if h.startswith("@") else f"@{h.lstrip('@')}") for h in configured_handles if str(h).strip()
+          ))
+
+          # =====================================================================
+          # PASSO 2: VARREDURA DE LIVES OFICIAIS (CazéTV, CazéTV 2, Canal GOAT)
+          # =====================================================================
+          prev_sched = {"events": [], "date_brt": ""}
+          if os.path.exists(yt_sched_path):
+              try:
+                  with open(yt_sched_path, encoding="utf-8") as f:
+                      prev_sched = json.load(f)
+              except Exception:
+                  pass
+          prev_yt_events = prev_sched.get("events", []) if isinstance(prev_sched, dict) else []
+
+          yt_api_key = (os.environ.get("YOUTUBE_API_KEY") or "").strip()
+          channel_ids_map = dict(DEFAULT_HUB["channel_ids"])
+          if isinstance(hub.get("channel_ids"), dict):
+              channel_ids_map.update(hub["channel_ids"])
+
+          def scan_yt_via_api_v3(handles_list):
+              """Camada 1 (Imune a geo-block nos EUA): playlistItems (UULV) + videos.list (~4 unidades de cota/execucao)."""
+              if not yt_api_key:
+                  return [], False
+              cand_vids = {}  # vid -> (ch_url, ch_name)
+              for h in handles_list:
+                  cu = f"https://www.youtube.com/{h}"
+                  cname = display_name_for_handle(h)
+                  cid = channel_ids_map.get(h) or channel_ids_map.get(h.lower())
+                  if not cid:
+                      try:
+                          c_obj = json.loads(http_get(f"https://www.googleapis.com/youtube/v3/channels?part=id&forHandle={urllib.parse.quote(h.lstrip('@'))}&key={yt_api_key}", timeout=8))
+                          cid = ((c_obj.get("items") or [{}])[0]).get("id") or ""
+                          if cid:
+                              channel_ids_map[h] = cid
+                      except Exception:
+                          cid = ""
+                  if not cid or not cid.startswith("UC"):
+                      continue
+                  for prefix in ("UULV", "UU"):
+                      pl_id = prefix + cid[2:]
+                      try:
+                          p_obj = json.loads(http_get(f"https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId={pl_id}&maxResults=15&key={yt_api_key}", timeout=8))
+                          items = p_obj.get("items") or []
+                          for it in items:
+                              v = (it.get("contentDetails") or {}).get("videoId") or ""
+                              if v and v not in cand_vids:
+                                  cand_vids[v] = (cu, cname)
+                          if items:
+                              break
+                      except Exception:
+                          continue
+              if not cand_vids:
+                  return [], False
+              out_ev = []
+              vids_all = list(cand_vids.keys())
+              for i in range(0, len(vids_all), 50):
+                  batch = vids_all[i:i+50]
+                  try:
+                      v_obj = json.loads(http_get(f"https://www.googleapis.com/youtube/v3/videos?part=snippet,liveStreamingDetails,contentDetails&id={','.join(batch)}&key={yt_api_key}", timeout=10))
+                      for vx in (v_obj.get("items") or []):
+                          vid = vx.get("id") or ""
+                          sn = vx.get("snippet") or {}
+                          ld = vx.get("liveStreamingDetails") or {}
+                          cd = vx.get("contentDetails") or {}
+                          lbc = (sn.get("liveBroadcastContent") or "none").lower()
+                          if lbc not in ("live", "upcoming"):
+                              continue
+                          # Valida restricao regional especificamente para o Brasil (BR)!
+                          rr = cd.get("regionRestriction") or {}
+                          if rr.get("allowed") and "BR" not in rr["allowed"]:
+                              continue
+                          if rr.get("blocked") and "BR" in rr["blocked"]:
+                              continue
+                          start_iso = ld.get("actualStartTime") or ld.get("scheduledStartTime") or ""
+                          start_ms = 0
+                          time_brt = "AO VIVO" if lbc == "live" else "Hoje"
+                          is_same_day = True
+                          if start_iso:
+                              try:
+                                  dt = datetime.datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
+                                  start_ms = int(dt.timestamp() * 1000)
+                                  brt_dt = dt.replace(tzinfo=None) - datetime.timedelta(hours=3)
+                                  is_same_day = (brt_dt.strftime("%Y-%m-%d") == today_brt_str)
+                                  time_brt = "AO VIVO" if lbc == "live" else brt_dt.strftime("%H:%M")
+                              except Exception:
+                                  pass
+                          if lbc == "live" or (start_ms > 0 and is_same_day):
+                              cu, cname = cand_vids[vid]
+                              out_ev.append({
+                                  "video_id": vid,
+                                  "url": f"https://www.youtube.com/watch?v={vid}",
+                                  "title": sn.get("title") or f"Transmissão {cname}",
+                                  "channel_name": cname,
+                                  "channel_url": cu,
+                                  "category": "Esportes",
+                                  "scheduled_start_ms": start_ms,
+                                  "time_brt": time_brt,
+                                  "is_live": (lbc == "live"),
+                                  "_yt_verified": True
+                              })
+                  except Exception as ex:
+                      print(f"API v3 videos aviso: {ex}")
+              return out_ev, True
+
+          def scan_yt_channel_streams(ch_url: str, ch_name: str):
+              """Camada 2 (Fallback sem API key): parser dual videoRenderer + lockupViewModel."""
+              found = []
+              seen_vids = set()
+              got_data = False
+              try:
+                  html = http_get(f"{ch_url.rstrip('/')}/streams?hl=pt&gl=BR", timeout=12)
+                  init_obj = None
+                  for marker in ("var ytInitialData =", 'window["ytInitialData"] =', "ytInitialData ="):
+                      pos = html.find(marker)
+                      if pos != -1:
+                          brace = html.find("{", pos)
+                          if brace != -1:
+                              try:
+                                  init_obj, _ = json.JSONDecoder().raw_decode(html, brace)
+                                  break
+                              except Exception:
+                                  pass
+                  if init_obj:
+                      got_data = True
+                      stack = [init_obj]
+                      while stack:
+                          node = stack.pop()
+                          if isinstance(node, dict):
+                              vr = node.get("videoRenderer") or node.get("gridVideoRenderer")
+                              lv = node.get("lockupViewModel")
+                              if isinstance(vr, dict):
+                                  vid = str(vr.get("videoId") or "").strip()
+                                  if vid and vid not in seen_vids:
+                                      title_runs = vr.get("title", {}).get("runs") or []
+                                      v_title = "".join(str(r.get("text", "")) for r in title_runs).strip() or str(vr.get("title", {}).get("simpleText") or "").strip()
+                                      upcoming_data = vr.get("upcomingEventData") or {}
+                                      start_ts_str = str(upcoming_data.get("startTime") or "").strip()
+                                      badges_json = json.dumps((vr.get("badges") or []) + (vr.get("thumbnailOverlays") or [])).upper()
+                                      is_live_now = '"STYLE": "LIVE"' in badges_json or '"STYLE":"LIVE"' in badges_json or '"BADGE_STYLE_TYPE_LIVE_NOW"' in badges_json
+                                      is_upcoming = bool(start_ts_str) or '"STYLE": "UPCOMING"' in badges_json or '"STYLE":"UPCOMING"' in badges_json
+                                      if is_live_now or is_upcoming:
+                                          start_ms = 0
+                                          time_brt = "AO VIVO" if is_live_now else "Hoje"
+                                          is_same_day_brt = True
+                                          if start_ts_str.isdigit():
+                                              start_sec = int(start_ts_str)
+                                              start_ms = start_sec * 1000
+                                              if start_sec > time.time() + 120:
+                                                  is_live_now = False
+                                              brt_dt = datetime.datetime.utcfromtimestamp(start_sec) - datetime.timedelta(hours=3)
+                                              is_same_day_brt = (brt_dt.strftime("%Y-%m-%d") == today_brt_str)
+                                              time_brt = "AO VIVO" if is_live_now else (brt_dt.strftime("%H:%M") if is_same_day_brt else brt_dt.strftime("%d/%m %H:%M"))
+                                          if is_live_now or (start_ms > 0 and is_same_day_brt):
+                                              seen_vids.add(vid)
+                                              found.append({
+                                                  "video_id": vid, "url": f"https://www.youtube.com/watch?v={vid}",
+                                                  "title": v_title or f"Transmissão {ch_name}", "channel_name": ch_name,
+                                                  "channel_url": ch_url, "category": "Esportes",
+                                                  "scheduled_start_ms": start_ms, "time_brt": time_brt, "is_live": is_live_now
+                                              })
+                              elif isinstance(lv, dict):
+                                  vid = str(lv.get("contentId") or "").strip()
+                                  if len(vid) == 11 and vid not in seen_vids:
+                                      lv_json = json.dumps(lv).upper()
+                                      is_live_now = ("AO VIVO" in lv_json or '"BADGE_STYLE_TYPE_LIVE_NOW"' in lv_json or '"OVERLAYSTYLE": "LIVE"' in lv_json or '"TEXT": "LIVE"' in lv_json)
+                                      if is_live_now:
+                                          v_title = str((((lv.get("metadata") or {}).get("lockupMetadataViewModel") or {}).get("title") or {}).get("content") or "").strip()
+                                          seen_vids.add(vid)
+                                          found.append({
+                                              "video_id": vid, "url": f"https://www.youtube.com/watch?v={vid}",
+                                              "title": v_title or f"Transmissão {ch_name}", "channel_name": ch_name,
+                                              "channel_url": ch_url, "category": "Esportes",
+                                              "scheduled_start_ms": 0, "time_brt": "AO VIVO", "is_live": True
+                                          })
+                              for val in node.values():
+                                  if isinstance(val, (dict, list)):
+                                      stack.append(val)
+                          elif isinstance(node, list):
+                              for el in node:
+                                  if isinstance(el, (dict, list)):
+                                      stack.append(el)
+              except Exception as ex:
+                  print(f"Aviso /streams ({ch_name}): {ex}")
+              return found, got_data
+
+          yt_today = []
+          seen_yt_vids = set()
+          api_evs, api_ok = scan_yt_via_api_v3(sport_handles)
+          scan_ok = 1 if api_ok else 0
+          for ev in api_evs:
+              if ev["video_id"] not in seen_yt_vids:
+                  seen_yt_vids.add(ev["video_id"])
+                  yt_today.append(ev)
+          if not api_ok:
+              for h in sport_handles:
+                  cu = f"https://www.youtube.com/{h}"
+                  cname = display_name_for_handle(h)
+                  evs, ok_ch = scan_yt_channel_streams(cu, cname)
+                  if ok_ch and evs:
+                      scan_ok += 1
+                  for ev in evs:
+                      if ev["video_id"] not in seen_yt_vids:
+                          seen_yt_vids.add(ev["video_id"])
+                          yt_today.append(ev)
+          if scan_ok == 0 and prev_yt_events and prev_sched.get("date_brt") == today_brt_str:
+              yt_today = prev_yt_events
+
+          yt_today.sort(key=lambda e: (0 if e.get("is_live") else 1, e.get("scheduled_start_ms") or 0))
+          active_yt_lives = [ev for ev in yt_today if ev.get("is_live") and ev.get("video_id")]
+
+          # Só reescreve youtube_live_schedule.json quando eventos ou dia mudarem
+          if json.dumps(prev_yt_events, sort_keys=True, ensure_ascii=False) != json.dumps(yt_today, sort_keys=True, ensure_ascii=False) or prev_sched.get("date_brt") != today_brt_str:
+              with open(yt_sched_path, "w", encoding="utf-8") as f:
+                  json.dump({"updated_at": now_ms, "date_brt": today_brt_str, "events": yt_today}, f, ensure_ascii=False, indent=2)
+
+          with open(yt_live_m3u_path, "w", encoding="utf-8") as f:
+              f.write("#EXTM3U\n")
+              for ev in active_yt_lives:
+                  label = f"{ev['channel_name']} • {ev['title']}" if ev['channel_name'].lower() not in ev['title'].lower() else ev['title']
+                  f.write(f'#EXTINF:-1 group-title="Esportes",{label}\n{ev["url"]}\n')
+
+          # Garante live_youtube.m3u vinculado em sources.json
+          if active_yt_lives and os.path.exists(sources_path) and yt_live_raw_url not in (src_obj.get("live_lists") or []):
+              try:
+                  src_obj.setdefault("live_lists", []).append(yt_live_raw_url)
+                  src_obj["live_version"] = now_ms
+                  with open(sources_path, "w", encoding="utf-8") as f:
+                      json.dump(src_obj, f, ensure_ascii=False, indent=2)
+              except Exception:
+                  pass
+
+          # =====================================================================
+          # PASSO 3: VALIDAÇÃO REAL DE STREAM (HLS .m3u8 + 1º SEGMENTO DE VÍDEO!)
+          # =====================================================================
+          def extract_channel_sig(name: str):
+              n = norm_txt(name)
+              n_clean = re.sub(r'\b(fhd|uhd|4k|hd|sd|h265|hevc|60fps|br|brasil|backup|alt|alternativo)\b', ' ', n)
+              n_clean = re.sub(r'\s+', ' ', n_clean).strip()
+              for brand in MULTI_FEED_BRANDS:
+                  if brand in n_clean:
+                      if brand == "premiere" and "clube" in n_clean:
+                          return ("premiere", "clubes")
+                      m_num = re.search(rf'{brand}\s*(?:fc|hd|ch|canal)?\s*0*([1-9][0-9]?)\b', n_clean)
+                      if m_num:
+                          return (brand, m_num.group(1))
+                      return (brand, "")
+              return (n_clean, "")
+
+          def clean_channel_display_brand(raw_name: str) -> str:
+              s = re.sub(r'\([^)]*\)|\[[^\]]*\]', ' ', raw_name or '')
+              s = re.sub(r'\b(fhd|uhd|4k|hd|sd|h\.?265|\.265|h264|hevc|60fps|720p|1080p|br|brasil|latin america|backup|alt|alternativo|¹|²|³)\b', ' ', s, flags=re.IGNORECASE)
+              s = re.sub(r'[¹²³⁴⁵]', '', s)
+              s = re.sub(r'\s+', ' ', s).strip(' -–|:/')
+              sc = compact_txt(s)
+              if "cazetv" in sc:
+                  return "CazéTV 2" if ("2" in sc or "dois" in sc) else "CazéTV"
+              if "goat" in sc:
+                  return "Canal GOAT"
+              if sc == "band" or (norm_txt(s).startswith("band ") and "news" not in sc and "sports" not in sc):
+                  return "Band"
+              return s or (raw_name or '').strip()
+
+          def channel_matches_hint(ch_norm: str, ch_sig, hint_raw: str) -> bool:
+              h_norm = norm_txt(hint_raw)
+              if not h_norm:
+                  return False
+              if any(ex in ch_norm for ex in NON_SPORTS_EXCLUSIONS) and not any(ex in h_norm for ex in NON_SPORTS_EXCLUSIONS):
+                  return False
+              h_comp = compact_txt(h_norm)
+              ch_comp = compact_txt(ch_norm)
+              if h_comp == "band":
+                  if "bandnews" in ch_comp or "bandsports" in ch_comp or "radio" in ch_norm or "bandeirantes" in ch_comp:
+                      return False
+              h_sig = extract_channel_sig(h_norm)
+              if h_sig[0] in MULTI_FEED_BRANDS and h_sig[1]:
+                  return ch_sig == h_sig
+              if h_sig[0] in MULTI_FEED_BRANDS and not h_sig[1]:
+                  return ch_sig[0] == h_sig[0]
+              if len(h_comp) >= 4 and h_comp in ch_comp:
+                  return True
+              return h_norm in ch_norm or (len(ch_norm) >= 3 and ch_norm in h_norm)
+
+          def probe_stream_real(url: str) -> str:
+              """Retorna 'ok' se vídeo real responde, 'geo' se 403 geoblock, ou 'dead' se travado/morto."""
+              if not url or not url.startswith("http") or is_blocked_url(url):
+                  return "dead"
+              low = url.lower()
+              if is_yt_url(low):
+                  if "/live" in low and not re.search(r'/live/[A-Za-z0-9_-]{11}', url):
+                      try:
+                          html = http_get(f"{url.split('?')[0]}?hl=pt&gl=BR", timeout=8)
+                          vd_idx = html.find('"videoDetails":{')
+                          if vd_idx != -1:
+                              sub = html[vd_idx:vd_idx+4000]
+                              if ('"isLive":true' in sub or '"isLiveNow":true' in sub) and '"isUpcoming":true' not in sub:
+                                  return "ok"
+                          # Em IP dos EUA (GitHub Actions), lives da CazéTV sofrem geo-block mas funcionam no Brasil!
+                          if any(h in low for h in ("/@cazetv", "/@cazetvdois", "/@canalgoatbr")):
+                              return "geo"
+                          return "dead"
+                      except Exception:
+                          return "geo" if any(h in low for h in ("/@cazetv", "/@cazetvdois", "/@canalgoatbr")) else "dead"
+                  m = re.search(r'(?:[?&]v=|youtu\.be/|embed/|shorts/|live/)([A-Za-z0-9_-]{11})', url)
+                  if not m:
+                      return "dead"
+                  try:
+                      http_get(f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={m.group(1)}&format=json", timeout=6)
+                      return "ok"
+                  except urllib.error.HTTPError as he:
+                      # HTTP 401 no oEmbed = vídeo público ativo com embed restrito (comum na CazéTV!)
+                      return "ok" if he.code == 401 else "dead"
+                  except Exception:
+                      return "dead"
+
+              # Teste real de stream HLS/IPTV: valida manifesto #EXTM3U + 1º segmento de vídeo (elimina links que travam em 85%!)
+              headers = {"User-Agent": "VLC/3.0.20 LibVLC/3.0.20", "Accept": "*/*"}
+              try:
+                  req = urllib.request.Request(url, headers={**headers, "Range": "bytes=0-32768"})
+                  with urllib.request.urlopen(req, timeout=6) as r:
+                      final_url = r.geturl()
+                      ctype = (r.headers.get("Content-Type") or "").lower()
+                      data = r.read(32768)
+                  if not data:
+                      return "dead"
+                  if data.lstrip().startswith(b"#EXTM3U") or ".m3u8" in final_url.lower() or "mpegurl" in ctype:
+                      text = data.decode("utf-8", errors="ignore")
+                      if "#EXTM3U" not in text:
+                          return "dead"
+                      # Extrai 1ª sub-playlist ou 1º segmento .ts/.m4s
+                      uri_lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+                      if not uri_lines:
+                          return "dead"
+                      next_url = urllib.parse.urljoin(final_url, uri_lines[0])
+                      if "#EXT-X-STREAM-INF" in text:
+                          # Master playlist -> baixa variant e pega 1º segmento real
+                          req2 = urllib.request.Request(next_url, headers=headers)
+                          with urllib.request.urlopen(req2, timeout=5) as r2:
+                              v_url = r2.geturl()
+                              v_txt = r2.read(32768).decode("utf-8", errors="ignore")
+                          v_uris = [ln.strip() for ln in v_txt.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+                          if not v_uris:
+                              return "dead"
+                          seg_url = urllib.parse.urljoin(v_url, v_uris[0])
+                      else:
+                          seg_url = next_url
+                      # Testa se o 1º segmento realmente entrega bytes de vídeo!
+                      req_seg = urllib.request.Request(seg_url, headers={**headers, "Range": "bytes=0-4095"})
+                      with urllib.request.urlopen(req_seg, timeout=5) as rs:
+                          seg_bytes = rs.read(4096)
+                          return "ok" if len(seg_bytes) >= 188 else "dead"
+                  # Stream contínuo MPEG-TS/MP4 direto
+                  return "ok" if len(data) >= 1024 else "dead"
+              except urllib.error.HTTPError as he:
+                  if he.code in (403, 451):
+                      return "geo"
+                  return "dead"
+              except Exception:
+                  return "dead"
+
+          # =====================================================================
+          # PASSO 4: CARREGA OVERRIDES, CANAIS, EPG E PARTIDAS DE HOJE (ESPN)
+          # =====================================================================
+          override_by_title = {}
+          if os.path.exists(overrides_path):
+              try:
+                  with open(overrides_path, encoding="utf-8") as f:
+                      ov_obj = json.load(f)
+                  for r in ov_obj.get("rules", []):
+                      t = norm_txt(r.get("match_title", ""))
+                      if t:
+                          override_by_title[t] = r
+              except Exception:
+                  pass
+
+          live_channels = []
+          def parse_m3u_text(txt: str):
+              out = []
+              cur_name, cur_cat = "", "Aberta"
+              for raw in txt.splitlines():
+                  line = raw.strip()
+                  if line.startswith("#EXTINF"):
+                      mg = re.search(r'group-title="([^"]*)"', line, re.IGNORECASE)
+                      cur_cat = mg.group(1).strip() if mg and mg.group(1).strip() else "Ao Vivo"
+                      cur_name = line.split(",", 1)[-1].strip() if "," in line else "Canal"
+                  elif line.startswith("http"):
+                      if cur_name and not is_blocked_url(line):
+                          out.append({"name": cur_name, "category": cur_cat, "url": line})
+                      cur_name = ""
+              return out
+
+          # 1º: URLs prioritárias do Centralizador (sports_channels_hub.json)
+          for b_name, b_urls in brand_priority_urls.items():
+              for u in (b_urls or []):
+                  if isinstance(u, str) and u.startswith("http"):
+                      live_channels.append({"name": f"{b_name} • Oficial", "category": "Esportes", "url": u, "_priority": 100})
+
+          # 2º: Lives oficiais ativas do YouTube (varridas agora mesmo!)
+          for ev in active_yt_lives:
+              live_channels.append({"name": f"{ev['channel_name']} • Oficial", "category": "Esportes", "url": ev["url"], "_priority": 90})
+
+          # 3º: Canais oficiais de fallback /live
+          live_channels.append({"name": "CazéTV", "category": "Esportes", "url": "https://www.youtube.com/@CazeTV/live", "_priority": 80})
+          live_channels.append({"name": "CazéTV 2", "category": "Esportes", "url": "https://www.youtube.com/@cazetvdois/live", "_priority": 80})
+          live_channels.append({"name": "Canal GOAT", "category": "Esportes", "url": "https://www.youtube.com/@canalgoatbr/live", "_priority": 80})
+          live_channels.append({"name": "SBT (Oficial)", "category": "Aberta", "url": "https://www.youtube.com/@SBT/live", "_priority": 70})
+
+          # 4º: Catálogo IPTV live_ready.m3u
+          if os.path.exists(m3u_path):
+              with open(m3u_path, encoding="utf-8", errors="ignore") as f:
+                  for c in parse_m3u_text(f.read()):
+                      c["_priority"] = 10
+                      live_channels.append(c)
+
+          seen_urls = set()
+          dedup_channels = []
+          for ch in live_channels:
+              if ch["url"] not in seen_urls:
+                  seen_urls.add(ch["url"])
+                  ch["_norm"] = norm_txt(ch["name"])
+                  ch["_sig"] = extract_channel_sig(ch["name"])
+                  dedup_channels.append(ch)
+          live_channels = dedup_channels
+
+          def parse_epg_ts(raw_ts: str):
+              m = re.match(r'^(\d{14})\s*([+-]\d{4})?', (raw_ts or "").strip())
+              if not m:
+                  return None
+              dt = datetime.datetime.strptime(m.group(1), "%Y%m%d%H%M%S")
+              tz = m.group(2)
+              if tz:
+                  sign = 1 if tz[0] == "+" else -1
+                  off_m = sign * (int(tz[1:3]) * 60 + int(tz[3:5]))
+                  dt = dt - datetime.timedelta(minutes=off_m)
+              return dt
+
+          epg_channels = {}
+          epg_today_progs = []
+          epg_raw = None
+          if os.path.exists(epg_gz_path):
+              try:
+                  with gzip.open(epg_gz_path, "rt", encoding="utf-8", errors="ignore") as gf:
+                      epg_raw = gf.read()
+              except Exception:
+                  pass
+          elif os.path.exists(epg_xml_path):
+              with open(epg_xml_path, encoding="utf-8", errors="ignore") as xf:
+                  epg_raw = xf.read()
+
+          if epg_raw:
+              try:
+                  root = ET.fromstring(epg_raw)
+                  for ch_el in root.findall("channel"):
+                      cid = ch_el.attrib.get("id", "")
+                      dn = ch_el.findtext("display-name") or cid
+                      if cid:
+                          epg_channels[cid] = dn
+                  for pr in root.findall("programme"):
+                      st_dt = parse_epg_ts(pr.attrib.get("start", ""))
+                      sp_dt = parse_epg_ts(pr.attrib.get("stop", "")) or (st_dt + datetime.timedelta(hours=2) if st_dt else None)
+                      if not st_dt:
+                          continue
+                      if (st_dt - datetime.timedelta(hours=3)).strftime("%Y-%m-%d") != today_brt_str:
+                          continue
+                      cid = pr.attrib.get("channel", "")
+                      ch_raw = epg_channels.get(cid, cid)
+                      full_t = norm_txt(f"{pr.findtext('title') or ''} {pr.findtext('desc') or ''}")
+                      if ch_raw and full_t:
+                          epg_today_progs.append((ch_raw, extract_channel_sig(ch_raw), st_dt, sp_dt, full_t))
+              except Exception as ex:
+                  print(f"EPG parse aviso: {ex}")
+
+          raw_matches = []
+          for lid in active_leagues:
+              if lid not in LEAGUE_MAP:
+                  continue
+              sport_path, league_name, default_hints = LEAGUE_MAP[lid]
+              url = f"https://site.api.espn.com/apis/site/v2/sports/{sport_path}/scoreboard?dates={today_espn_str}"
+              try:
+                  obj = json.loads(http_get(url, timeout=10))
+                  for ev in obj.get("events", []):
+                      date_iso = ev.get("date", "")
+                      if not date_iso:
+                          continue
+                      try:
+                          dt_utc = datetime.datetime.fromisoformat(date_iso.replace("Z", "+00:00")).replace(tzinfo=None)
+                          dt_brt = dt_utc - datetime.timedelta(hours=3)
+                      except Exception:
+                          continue
+                      if dt_brt.strftime("%Y-%m-%d") != today_brt_str:
+                          continue
+                      comp = (ev.get("competitions") or [{}])[0]
+                      comps = comp.get("competitors") or []
+                      home = next((c for c in comps if c.get("homeAway") == "home"), comps[0] if comps else {})
+                      away = next((c for c in comps if c.get("homeAway") == "away"), comps[1] if len(comps) > 1 else {})
+                      home_name = (home.get("team") or {}).get("shortDisplayName") or (home.get("team") or {}).get("displayName") or ""
+                      away_name = (away.get("team") or {}).get("shortDisplayName") or (away.get("team") or {}).get("displayName") or ""
+                      if not home_name or not away_name:
+                          continue
+                      st_obj = (ev.get("status") or {}).get("type") or {}
+                      state = st_obj.get("state", "pre")
+                      is_live = state == "in"
+                      is_fin = state == "post"
+                      hs = str(home.get("score") or "").strip()
+                      as_ = str(away.get("score") or "").strip()
+                      score_txt = f"{hs} - {as_}" if (is_live or is_fin) and hs and as_ else ""
+                      clock = ((ev.get("status") or {}).get("displayClock") or "").strip()
+                      raw_matches.append({
+                          "title": f"{home_name} x {away_name}",
+                          "home_name": home_name,
+                          "away_name": away_name,
+                          "kickoff_utc": dt_utc,
+                          "time": clock if is_live and clock else dt_brt.strftime("%H:%M"),
+                          "kickoff_minutes": dt_brt.hour * 60 + dt_brt.minute,
+                          "league": league_name,
+                          "default_hints": default_hints,
+                          "is_live_now": is_live,
+                          "is_finished": is_fin,
+                          "score_text": score_txt,
+                          "home_logo_url": (home.get("team") or {}).get("logo") or "",
+                          "away_logo_url": (away.get("team") or {}).get("logo") or "",
+                      })
+              except Exception as ex:
+                  print(f"ESPN aviso ({lid}): {ex}")
+
+          epg_claims = {}
+          for idx, m in enumerate(raw_matches):
+              h_toks = [t for t in norm_txt(m["home_name"]).split() if len(t) >= 3]
+              a_toks = [t for t in norm_txt(m["away_name"]).split() if len(t) >= 3]
+              k_utc = m["kickoff_utc"]
+              claimed = []
+              for ch_raw, ch_sig, st_dt, sp_dt, prog_t in epg_today_progs:
+                  if abs((st_dt - k_utc).total_seconds()) <= 5400 or (st_dt <= k_utc <= sp_dt):
+                      if any(t in prog_t for t in h_toks) and any(t in prog_t for t in a_toks):
+                          claimed.append((ch_raw, ch_sig))
+              epg_claims[idx] = claimed
+
+          probe_cache = {}
+          def cached_probe(u: str) -> str:
+              if u not in probe_cache:
+                  probe_cache[u] = probe_stream_real(u)
+              return probe_cache[u]
+
+          TEAM_STOP = {"fc", "sc", "ec", "ac", "cf", "as", "cd", "club", "clube", "athletic", "atletico", "sport", "real", "united", "city", "saint", "sao", "santa", "de", "da", "do", "del", "la", "el", "the"}
+
+          def has_word(tok: str, text: str) -> bool:
+              return bool(re.search(rf'\b{re.escape(tok)}\b', text))
+
+          def match_channels_for_game(idx, m, pinned_filter: str = ""):
+              h_toks = [t for t in norm_txt(m["home_name"]).split() if len(t) >= 3]
+              a_toks = [t for t in norm_txt(m["away_name"]).split() if len(t) >= 3]
+              h_distinct = [t for t in h_toks if len(t) >= 4 and t not in TEAM_STOP] or h_toks
+              a_distinct = [t for t in a_toks if len(t) >= 4 and t not in TEAM_STOP] or a_toks
+              k_utc = m["kickoff_utc"]
+
+              busy_other_sigs = set()
+              for o_idx, o_claims in epg_claims.items():
+                  if o_idx == idx:
+                      continue
+                  if abs((raw_matches[o_idx]["kickoff_utc"] - k_utc).total_seconds()) <= 7200:
+                      for _, o_sig in o_claims:
+                          if o_sig[0] in MULTI_FEED_BRANDS and o_sig[1]:
+                              busy_other_sigs.add(o_sig)
+
+              candidates = []
+              seen_c_urls = set()
+
+              if pinned_filter:
+                  for ch in live_channels:
+                      if channel_matches_hint(ch["_norm"], ch["_sig"], pinned_filter) and ch["url"] not in seen_c_urls:
+                          seen_c_urls.add(ch["url"])
+                          candidates.append(ch)
+              else:
+                  # 1. Live exata do YouTube (CazéTV / Canal GOAT citando os times)
+                  for yev in yt_today:
+                      yt_norm = norm_txt(yev.get("title", ""))
+                      h_hit = any(has_word(t, yt_norm) for t in h_distinct)
+                      a_hit = any(has_word(t, yt_norm) for t in a_distinct)
+                      looks_match = (" x " in f" {yt_norm} ") or (" vs " in f" {yt_norm} ")
+                      strong_single = looks_match and (any(len(t) >= 5 and has_word(t, yt_norm) for t in h_distinct) or any(len(t) >= 5 and has_word(t, yt_norm) for t in a_distinct))
+                      if (h_hit and a_hit) or strong_single:
+                          yu = yev.get("url", "")
+                          if yu and yu not in seen_c_urls:
+                              seen_c_urls.add(yu)
+                              candidates.append({
+                                  "name": f"{yev.get('channel_name', 'Ao Vivo')} • Oficial",
+                                  "category": "Esportes",
+                                  "url": yu,
+                                  "_priority": 120
+                              })
+
+                  # 2. EPG real da partida; se vazio, canais oficiais da liga (ex: CazéTV / Band na Europa League)
+                  my_epg = epg_claims.get(idx, [])
+                  hints = [ch_raw for ch_raw, _ in my_epg] if my_epg else list(m.get("default_hints") or [])
+
+                  for h in hints:
+                      added_for_h = 0
+                      for ch in live_channels:
+                          if ch["_sig"] in busy_other_sigs:
+                              continue
+                          if channel_matches_hint(ch["_norm"], ch["_sig"], h) and ch["url"] not in seen_c_urls:
+                              seen_c_urls.add(ch["url"])
+                              candidates.append(ch)
+                              added_for_h += 1
+                              if added_for_h >= 4 or len(candidates) >= 14:
+                                  break
+                      if len(candidates) >= 14:
+                          break
+
+              ok_list = []
+              geo_list = []
+              if candidates:
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+                      futs = {ex.submit(cached_probe, c["url"]): c for c in candidates}
+                      for fut, c in futs.items():
+                          try:
+                              st = fut.result()
+                              if c.get("_yt_verified") or st == "ok":
+                                  ok_list.append(c)
+                              elif st == "geo":
+                                  if is_yt_url(c["url"]):
+                                      ok_list.append(c)
+                                  else:
+                                      geo_list.append(c)
+                          except Exception:
+                              pass
+
+              picked = ok_list + (geo_list if not ok_list else [])
+              # Ordenação pelo Centralizador: YouTube oficial de CazéTV/GOAT SEMPRE acima de IPTV "FHD"!
+              def sort_score(c):
+                  b_comp = compact_txt(clean_channel_display_brand(c["name"]))
+                  yt_bonus = 200 if (b_comp in yt_official_brands and is_yt_url(c["url"])) else 0
+                  return yt_bonus + int(c.get("_priority", 10))
+
+              picked.sort(key=sort_score, reverse=True)
+
+              by_brand = {}
+              clean_out = []
+              for c in picked:
+                  brand = clean_channel_display_brand(c["name"])
+                  bkey = compact_txt(brand)
+                  cnt_b = by_brand.get(bkey, 0)
+                  if cnt_b >= 2:
+                      continue
+                  by_brand[bkey] = cnt_b + 1
+                  tag = "Oficial" if (cnt_b == 0 and is_yt_url(c["url"])) else ("Principal" if cnt_b == 0 else f"Opção {cnt_b + 1}")
+                  clean_out.append({
+                      "name": f"{brand} • {tag}",
+                      "brand": brand,
+                      "category": c["category"],
+                      "url": c["url"]
+                  })
+                  if len(clean_out) >= 6:
+                      break
+              return clean_out
+
+          verified_matches = []
+          matched_yt_urls = set()
+          for idx, m in enumerate(raw_matches):
+              ov = override_by_title.get(norm_txt(m["title"]))
+              if ov and ov.get("hidden"):
+                  continue
+              pinned = str((ov or {}).get("pinned_channel_filter") or "").strip()
+              online_chs = match_channels_for_game(idx, m, pinned_filter=pinned)
+              if not online_chs:
+                  continue
+              for oc in online_chs:
+                  if is_yt_url(oc["url"]):
+                      matched_yt_urls.add(oc["url"])
+              hint_label = " / ".join(dict.fromkeys((c.get("brand") or clean_channel_display_brand(c["name"])) for c in online_chs[:3]))
+              verified_matches.append({
+                  "title": m["title"],
+                  "time": m["time"],
+                  "league": m["league"],
+                  "channel_hint": hint_label,
+                  "is_live_now": m["is_live_now"],
+                  "kickoff_minutes": m["kickoff_minutes"],
+                  "is_finished": m["is_finished"],
+                  "score_text": m["score_text"],
+                  "home_logo_url": m["home_logo_url"],
+                  "away_logo_url": m["away_logo_url"],
+                  "verified_channels": online_chs
+              })
+
+          # Inclui lives esportivas ativas exclusivas (ex: CazéTV / GOAT fora das ligas da ESPN)
+          for ev in active_yt_lives:
+              if ev["url"] in matched_yt_urls:
+                  continue
+              cname = ev.get("channel_name") or "Ao Vivo"
+              verified_matches.append({
+                  "title": ev["title"],
+                  "time": "AO VIVO",
+                  "league": f"Ao Vivo • {cname}",
+                  "channel_hint": cname,
+                  "is_live_now": True,
+                  "kickoff_minutes": now_brt.hour * 60 + now_brt.minute,
+                  "is_finished": False,
+                  "score_text": "",
+                  "home_logo_url": "",
+                  "away_logo_url": "",
+                  "verified_channels": [{
+                      "name": f"{cname} • Oficial",
+                      "brand": cname,
+                      "category": "Esportes",
+                      "url": ev["url"]
+                  }]
+              })
+
+          verified_matches.sort(key=lambda x: (0 if x["is_live_now"] else (2 if x["is_finished"] else 1), x["kickoff_minutes"]))
+
+          # Só reescreve daily_matches_verified.json se os jogos/canais realmente mudaram (evita commits inúteis!)
+          prev_out = {}
+          if os.path.exists(out_path):
+              try:
+                  with open(out_path, encoding="utf-8") as f:
+                      prev_out = json.load(f)
+              except Exception:
+                  pass
+          prev_matches_norm = json.dumps(prev_out.get("matches", []), sort_keys=True, ensure_ascii=False)
+          new_matches_norm = json.dumps(verified_matches, sort_keys=True, ensure_ascii=False)
+
+          payload = {
+              "updated_at": now_ms,
+              "date_brt": today_brt_str,
+              "total_espn_today": len(raw_matches),
+              "active_yt_lives": len(active_yt_lives),
+              "verified_count": len(verified_matches),
+              "summary": f"Hoje ({today_brt_str}): {len(verified_matches)} jogo(s) validados com vídeo real ({len(active_yt_lives)} live oficial ativa) de {len(raw_matches)} partidas.",
+              "matches": verified_matches
+          }
+          os.makedirs(os.path.dirname(out_path), exist_ok=True)
+          if prev_matches_norm != new_matches_norm or prev_out.get("date_brt") != today_brt_str or not os.path.exists(out_path):
+              with open(out_path, "w", encoding="utf-8") as f:
+                  json.dump(payload, f, ensure_ascii=False, indent=2)
+          print(payload["summary"])
+          PYEOF
+
+          cd rel_repo
+          git add catalog/daily_matches_verified.json catalog/sports_channels_hub.json catalog/youtube_live_schedule.json catalog/live_youtube.m3u catalog/sources.json 2>/dev/null || git add catalog/daily_matches_verified.json
+          if git diff --cached --quiet; then
+            echo "Sem alterações na grade de jogos ao vivo."
+          else
+            git commit -m "Robô Central Jogos: atualizar grade e canais validados ($(date -u +'%H:%M UTC'))"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+          fi

@@ -1,0 +1,63 @@
+name: Atualizar EPG Brasil
+
+on:
+  schedule:
+    # Roda automaticamente todo dia às 03:00 (horário de Brasília / 06:00 UTC)
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-epg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar EPG XMLTV do Brasil
+        run: |
+          set -e
+          URLS=(
+            "https://epgshare01.online/epgshare01/epg_ripper_BR1.xml.gz"
+            "https://www.open-epg.com/files/brazil1.xml.gz"
+            "https://www.open-epg.com/files/brazil2.xml.gz"
+          )
+          SUCCESS=0
+          for U in "${URLS[@]}"; do
+            echo "Tentando baixar EPG de: $U"
+            if curl -fSL --retry 2 --max-time 60 "$U" -o epg.xml.gz; then
+              if gzip -t epg.xml.gz 2>/dev/null && [ "$(stat -c%s epg.xml.gz)" -gt 10000 ]; then
+                echo "EPG baixado com sucesso de $U ($(stat -c%s epg.xml.gz) bytes)"
+                SUCCESS=1
+                break
+              fi
+            fi
+          done
+          if [ "$SUCCESS" -ne 1 ]; then
+            echo "Falha ao baixar EPG de todas as fontes."
+            exit 1
+          fi
+
+      - name: Publicar catalog/epg.xml.gz no repositório público
+        if: env.RELEASES_TOKEN != ''
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+        run: |
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+          mkdir -p rel_repo/catalog
+          cp epg.xml.gz rel_repo/catalog/epg.xml.gz
+          cd rel_repo
+          git add catalog/epg.xml.gz
+          if git diff --cached --quiet; then
+            echo "EPG sem alterações hoje."
+          else
+            git commit -m "Atualizar EPG Brasil ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+          fi

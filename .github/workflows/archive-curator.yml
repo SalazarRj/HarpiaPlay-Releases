@@ -1,0 +1,200 @@
+name: Robô Curador Archive.org (Domínio Público)
+
+on:
+  schedule:
+    # Roda 1x por semana (Domingo 05:00 BRT = 08:00 UTC)
+    - cron: '0 8 * * 0'
+  workflow_dispatch:
+    inputs:
+      max_new_items:
+        description: 'Máximo de filmes novos por execução'
+        required: false
+        default: '40'
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  archive-curator:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Buscar Filmes Clássicos em Domínio Público (com anti-duplicação)
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+          MAX_NEW: ${{ github.event.inputs.max_new_items || '40' }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "RELEASES_TOKEN não configurado."
+            exit 0
+          fi
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+          python3 - << 'PYEOF'
+          import json, os, re, time, unicodedata, urllib.parse, urllib.request
+
+          rel = "rel_repo"
+          sources_path = os.path.join(rel, "catalog", "sources.json")
+          out_m3u = os.path.join(rel, "catalog", "vod_archive.m3u")
+          yt_vod_json = os.path.join(rel, "catalog", "youtube_vod.json")
+          posters_json = os.path.join(rel, "catalog", "posters_home.json")
+          arc_raw_url = "https://raw.githubusercontent.com/SalazarRj/HarpiaPlay-Releases/main/catalog/vod_archive.m3u"
+          max_new = int(os.environ.get("MAX_NEW") or "40")
+
+          def norm_key(s: str) -> str:
+              nfkd = unicodedata.normalize("NFKD", s or "")
+              asc = "".join(c for c in nfkd if not unicodedata.combining(c))
+              asc = re.sub(r'\([^)]*\)|\[[^\]]*\]', ' ', asc.lower())
+              asc = re.sub(r'\b(19\d{2}|20\d{2}|hd|fhd|4k|dublado|legendado|filme|completo)\b', ' ', asc)
+              return re.sub(r'[^a-z0-9]+', ' ', asc).strip()
+
+          def http_get_json(url: str, timeout: int = 12):
+              req = urllib.request.Request(url, headers={"User-Agent": "HarpiaPlay-ArchiveBot/1.0"})
+              with urllib.request.urlopen(req, timeout=timeout) as r:
+                  return json.loads(r.read().decode("utf-8", errors="ignore"))
+
+          # 1. Carrega TODOS os títulos já existentes no catálogo para anti-duplicação rigorosa!
+          existing_keys = set()
+          existing_urls = set()
+          existing_entries = []  # (cat, title, url)
+
+          if os.path.exists(out_m3u):
+              cur_cat, cur_title = "Clássicos", ""
+              with open(out_m3u, encoding="utf-8", errors="ignore") as f:
+                  for raw in f:
+                      ln = raw.strip()
+                      if ln.startswith("#EXTINF"):
+                          mg = re.search(r'group-title="([^"]*)"', ln, re.IGNORECASE)
+                          cur_cat = mg.group(1).strip() if mg and mg.group(1).strip() else "Clássicos"
+                          cur_title = ln.split(",", 1)[-1].strip() if "," in ln else ""
+                      elif ln.startswith("http") and cur_title:
+                          existing_entries.append((cur_cat, cur_title, ln))
+                          existing_urls.add(ln)
+                          k = norm_key(cur_title)
+                          if k:
+                              existing_keys.add(k)
+                          cur_title = ""
+
+          if os.path.exists(yt_vod_json):
+              try:
+                  yj = json.load(open(yt_vod_json, encoding="utf-8"))
+                  for it in (yj.get("items") or []):
+                      k = norm_key(it.get("title", ""))
+                      if k:
+                          existing_keys.add(k)
+              except Exception:
+                  pass
+
+          if os.path.exists(posters_json):
+              try:
+                  pj = json.load(open(posters_json, encoding="utf-8"))
+                  for k_raw, v in pj.items():
+                      k1 = norm_key(str(k_raw).split("|", 1)[0])
+                      if k1:
+                          existing_keys.add(k1)
+                      if isinstance(v, dict):
+                          k2 = norm_key(str(v.get("t") or v.get("title") or ""))
+                          if k2:
+                              existing_keys.add(k2)
+              except Exception:
+                  pass
+
+          print(f"Catálogo atual indexado: {len(existing_keys)} títulos únicos (anti-duplicação ativa).")
+
+          # 2. Coleções oficiais de Domínio Público no Internet Archive
+          QUERIES = [
+              ("Ação", "collection:(feature_films) AND mediatype:movies AND format:(MPEG4) AND downloads:[5000 TO *]"),
+              ("Animação", "collection:(classic_cartoons) AND mediatype:movies AND format:(MPEG4) AND downloads:[5000 TO *]"),
+              ("Terror", "collection:(SciFi_Horror) AND mediatype:movies AND format:(MPEG4) AND downloads:[5000 TO *]"),
+          ]
+
+          added = []
+          for cat, q in QUERIES:
+              if len(added) >= max_new:
+                  break
+              api = (
+                  "https://archive.org/advancedsearch.php?q="
+                  + urllib.parse.quote(q)
+                  + "&fl[]=identifier&fl[]=title&fl[]=year&sort[]=downloads+desc&rows=35&page=1&output=json"
+              )
+              try:
+                  res = http_get_json(api, timeout=15)
+                  docs = (res.get("response") or {}).get("docs") or []
+              except Exception as ex:
+                  print(f"Aviso busca Archive ({cat}): {ex}")
+                  continue
+
+              for doc in docs:
+                  if len(added) >= max_new:
+                      break
+                  ident = str(doc.get("identifier") or "").strip()
+                  title = str(doc.get("title") or "").strip()
+                  year = str(doc.get("year") or "").strip()
+                  if not ident or not title:
+                      continue
+                  k = norm_key(title)
+                  if not k or k in existing_keys:
+                      continue
+                  # Busca o arquivo .mp4 principal nos metadados do item
+                  try:
+                      meta = http_get_json(f"https://archive.org/metadata/{urllib.parse.quote(ident)}/files", timeout=10)
+                      files = meta.get("result") or []
+                  except Exception:
+                      continue
+                  mp4s = [
+                      fl for fl in files
+                      if str(fl.get("name", "")).lower().endswith(".mp4")
+                      and "sample" not in str(fl.get("name", "")).lower()
+                      and "trailer" not in str(fl.get("name", "")).lower()
+                  ]
+                  if not mp4s:
+                      continue
+                  # Prefere o .mp4 principal (maior tamanho, sem passar de 2.5 GB)
+                  mp4s.sort(key=lambda fl: int(fl.get("size") or 0), reverse=True)
+                  chosen = mp4s[0]
+                  fname = str(chosen.get("name") or "")
+                  mp4_url = f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(fname)}"
+                  if mp4_url in existing_urls:
+                      continue
+                  display_title = f"{title} ({year})" if (year.isdigit() and len(year) == 4 and year not in title) else title
+                  existing_keys.add(k)
+                  existing_urls.add(mp4_url)
+                  existing_entries.append((cat, display_title, mp4_url))
+                  added.append(display_title)
+                  time.sleep(0.15)
+
+          if added:
+              os.makedirs(os.path.dirname(out_m3u), exist_ok=True)
+              with open(out_m3u, "w", encoding="utf-8") as f:
+                  f.write("#EXTM3U\n")
+                  for cat, t, u in existing_entries:
+                      f.write(f'#EXTINF:-1 group-title="{cat.replace(chr(34), chr(39))}",{t}\n{u}\n')
+              if os.path.exists(sources_path):
+                  try:
+                      src_cfg = json.load(open(sources_path, encoding="utf-8"))
+                      if arc_raw_url not in (src_cfg.get("vod_lists") or []):
+                          src_cfg.setdefault("vod_lists", []).append(arc_raw_url)
+                          src_cfg["vod_version"] = int(time.time() * 1000)
+                          with open(sources_path, "w", encoding="utf-8") as f:
+                              json.dump(src_cfg, f, ensure_ascii=False, indent=2)
+                  except Exception:
+                      pass
+              print(f"Archive.org concluído: +{len(added)} filme(s) novo(s) | Total: {len(existing_entries)}.")
+          else:
+              print("Archive.org concluído: nenhum filme novo (todos já existem no catálogo).")
+          PYEOF
+
+          cd rel_repo
+          git add catalog/vod_archive.m3u catalog/sources.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "Sem novidades no Archive.org."
+          else
+            git commit -m "Robô Archive.org: adicionar filmes clássicos inéditos ($(date -u +'%Y-%m-%d'))"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+          fi

@@ -1,0 +1,223 @@
+name: Robô Sentinela de Canais (Dedup & Hot-Swap)
+
+on:
+  schedule:
+    # Roda automaticamente a cada 30 minutos
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: releases-repo-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  channel-sentinel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deduplicar canais, testar saúde e gerar hotfix unitário
+        env:
+          RELEASES_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "RELEASES_TOKEN não configurado nos Secrets."
+            exit 0
+          fi
+          git config --global user.name "TvAbertaBrasil Bot"
+          git config --global user.email "bot@tvabertabrasil.local"
+          git clone "https://x-access-token:${RELEASES_TOKEN}@github.com/SalazarRj/HarpiaPlay-Releases.git" rel_repo
+          python3 - << 'PYEOF'
+          import concurrent.futures, json, os, re, time, unicodedata, urllib.request
+
+          sources_path = "rel_repo/catalog/sources.json"
+          live_ready_path = "rel_repo/catalog/live_ready.m3u"
+          hotfix_path = "rel_repo/catalog/channel_hotfix.json"
+
+          if not os.path.exists(sources_path):
+              print("sources.json não encontrado.")
+              raise SystemExit(0)
+
+          with open(sources_path, encoding="utf-8") as f:
+              sources = json.load(f)
+
+          live_urls = [u.strip() for u in sources.get("live_lists", []) if isinstance(u, str) and u.strip().lower().startswith("http")]
+          if not live_urls:
+              print("Nenhuma lista live configurada.")
+              raise SystemExit(0)
+
+          GROUP_RE = re.compile(r'group-title="([^"]*)"')
+          NOISE_RE = re.compile(
+              r'\b(fhd|uhd|4k|hd|sd|h265|hevc|1080p|720p|480p|backup|alt|alternativo|op[cç][aã]o\s*\d+|link\s*\d+|srv\s*\d+|br|brasil|pt)\b',
+              re.IGNORECASE
+          )
+          BRACKET_RE = re.compile(r'[\[\(\{][^\]\)\}]*[\]\)\}]')
+
+          def canonical_channel_key(name: str) -> str:
+              n = unicodedata.normalize("NFKD", name or "")
+              n = "".join(ch for ch in n if not unicodedata.combining(ch))
+              n = BRACKET_RE.sub(" ", n)
+              n = NOISE_RE.sub(" ", n)
+              n = re.sub(r'[^a-zA-Z0-9]+', ' ', n).strip().lower()
+              return n or (name or "").strip().lower()
+
+          def parse_m3u_text(text: str):
+              entries = []
+              name, group = None, "Ao Vivo"
+              for raw in text.splitlines():
+                  line = raw.strip()
+                  if line.startswith("#EXTINF"):
+                      idx = line.rfind(",")
+                      name = line[idx + 1:].strip() if idx >= 0 and idx + 1 < len(line) else None
+                      m = GROUP_RE.search(line)
+                      group = m.group(1).strip() if m and m.group(1).strip() else "Ao Vivo"
+                  elif line.lower().startswith("http"):
+                      entries.append({"name": name or line, "category": group, "url": line})
+                      name, group = None, "Ao Vivo"
+              return entries
+
+          def fetch_text(url: str, timeout: int = 12) -> str:
+              req = urllib.request.Request(url, headers={"User-Agent": "VLC/3.0.20 LibVLC/3.0.20"})
+              with urllib.request.urlopen(req, timeout=timeout) as r:
+                  return r.read().decode("utf-8", errors="ignore")
+
+          def probe_stream(url: str, timeout: int = 5):
+              t0 = time.monotonic()
+              try:
+                  req = urllib.request.Request(
+                      url,
+                      headers={"User-Agent": "VLC/3.0.20 LibVLC/3.0.20", "Range": "bytes=0-1023"}
+                  )
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      code = getattr(r, "status", 200)
+                      _ = r.read(256)
+                      ms = int((time.monotonic() - t0) * 1000)
+                      return (200 <= code < 400), ms
+              except Exception:
+                  return False, 9999
+
+          # 1. Carrega live_ready.m3u atual para detectar trocas unitárias
+          current_by_key = {}
+          if os.path.exists(live_ready_path):
+              with open(live_ready_path, encoding="utf-8", errors="ignore") as f:
+                  for e in parse_m3u_text(f.read()):
+                      k = canonical_channel_key(e["name"])
+                      current_by_key.setdefault(k, e)
+
+          # 2. Baixa todas as listas live e agrupa canais repetidos por chave canônica
+          grouped = {}
+          total_raw = 0
+          for lu in live_urls:
+              try:
+                  txt = fetch_text(lu)
+                  for e in parse_m3u_text(txt):
+                      total_raw += 1
+                      k = canonical_channel_key(e["name"])
+                      bucket = grouped.setdefault(k, [])
+                      if not any(x["url"] == e["url"] for x in bucket):
+                          bucket.append(e)
+              except Exception as ex:
+                  print(f"Falha ao baixar lista {lu}: {ex}")
+
+          if not grouped:
+              print("Nenhum canal coletado.")
+              raise SystemExit(0)
+
+          dedup_removed = max(0, total_raw - len(grouped))
+          print(f"Total bruto: {total_raw} | Canais únicos após dedup: {len(grouped)} | Duplicados agrupados: {dedup_removed}")
+
+          # 3. Testa o link ativo de cada canal e faz failover automático se falhar
+          final_channels = []
+          hotfix_updates = []
+          online_cnt = 0
+          healed_cnt = 0
+
+          def evaluate_group(item):
+              key, candidates = item
+              cur = current_by_key.get(key)
+              # Prioriza o link atual primeiro para evitar trocas desnecessárias
+              ordered = []
+              if cur:
+                  ordered.append(cur)
+              for c in candidates:
+                  if not any(x["url"] == c["url"] for x in ordered):
+                      ordered.append(c)
+
+              best = None
+              switched = False
+              for idx, cand in enumerate(ordered[:6]):
+                  ok, ms = probe_stream(cand["url"])
+                  if ok:
+                      best = cand
+                      if cur and cand["url"] != cur["url"]:
+                          switched = True
+                      break
+              return key, cur, best, switched
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+              results = list(ex.map(evaluate_group, grouped.items()))
+
+          for key, cur, best, switched in results:
+              if best is not None:
+                  online_cnt += 1
+                  final_channels.append(best)
+                  if switched and cur is not None:
+                      healed_cnt += 1
+                      hotfix_updates.append({
+                          "key": key,
+                          "name": best["name"],
+                          "category": best["category"],
+                          "old_url": cur["url"],
+                          "new_url": best["url"]
+                      })
+              elif cur is not None:
+                  # Mantém o registro anterior se nenhum backup respondeu neste ciclo
+                  final_channels.append(cur)
+
+          # 4. Grava live_ready.m3u deduplicado e channel_hotfix.json
+          os.makedirs("rel_repo/catalog", exist_ok=True)
+          with open(live_ready_path, "w", encoding="utf-8") as f:
+              f.write("#EXTM3U\n")
+              for ch in final_channels:
+                  cat = ch["category"].replace('"', "'")
+                  f.write(f'#EXTINF:-1 group-title="{cat}",{ch["name"]}\n{ch["url"]}\n')
+
+          now_ms = int(time.time() * 1000)
+          prev_hotfix = {}
+          if os.path.exists(hotfix_path):
+              try:
+                  with open(hotfix_path, encoding="utf-8") as f:
+                      prev_hotfix = json.load(f)
+              except Exception:
+                  prev_hotfix = {}
+
+          # Só avança updated_at quando há troca real de canal (para o cliente atualizar só quando precisa!)
+          updated_at = now_ms if hotfix_updates else prev_hotfix.get("updated_at", 0)
+          payload = {
+              "updated_at": updated_at,
+              "last_check_at": now_ms,
+              "updates": hotfix_updates if hotfix_updates else prev_hotfix.get("updates", []),
+              "stats": {
+                  "checked": len(grouped),
+                  "online": online_cnt,
+                  "healed": healed_cnt,
+                  "dedup_removed": dedup_removed
+              }
+          }
+          with open(hotfix_path, "w", encoding="utf-8") as f:
+              json.dump(payload, f, ensure_ascii=False, indent=2)
+
+          print(f"Sentinela concluído: {online_cnt}/{len(grouped)} online | {healed_cnt} canal(is) recuperado(s) via backup.")
+          PYEOF
+
+          cd rel_repo
+          git add catalog/live_ready.m3u catalog/channel_hotfix.json
+          if git diff --cached --quiet; then
+            echo "Nenhuma alteração de canais neste ciclo."
+          else
+            git commit -m "Robô Sentinela: dedup e hotfix de canais ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git fetch origin main
+            git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)
+            git push origin HEAD:main || (sleep 3 && git fetch origin main && (git rebase -X theirs origin/main || (git rebase --abort 2>/dev/null || true; git merge -s ours origin/main --no-edit)) && git push origin HEAD:main)
+          fi

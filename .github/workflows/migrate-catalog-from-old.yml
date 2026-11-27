@@ -1,0 +1,44 @@
+name: "Migrar Catálogo de TvAbertaBrasil-Releases (1 Clique)"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  migrate-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout HarpiaPlay-Releases
+        uses: actions/checkout@v4
+
+      - name: Copiar pasta catalog/ do repositório antigo e atualizar URLs
+        run: |
+          git config --global user.name "HarpiaPlay Bot"
+          git config --global user.email "bot@harpiaplay.local"
+          git clone --depth 1 "https://github.com/SalazarRj/TvAbertaBrasil-Releases.git" old_rel
+          mkdir -p catalog
+          cp -r old_rel/catalog/* catalog/ 2>/dev/null || true
+          rm -rf old_rel
+          python3 - << 'PYEOF'
+          import glob, os
+          for p in glob.glob("catalog/*.json") + glob.glob("catalog/*.m3u"):
+              try:
+                  with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                      txt = f.read()
+                  new_txt = txt.replace("SalazarRj/TvAbertaBrasil-Releases", "SalazarRj/HarpiaPlay-Releases")
+                  if new_txt != txt:
+                      with open(p, "w", encoding="utf-8") as f:
+                          f.write(new_txt)
+                      print(f"URLs atualizadas em {p}")
+              except Exception as ex:
+                  print(f"Aviso em {p}: {ex}")
+          PYEOF
+          git add catalog/
+          if git diff --cached --quiet; then
+            echo "Nenhuma alteração para migrar."
+          else
+            git commit -m "Migração automática do catálogo para HarpiaPlay-Releases"
+            git push origin HEAD:main
+          fi
