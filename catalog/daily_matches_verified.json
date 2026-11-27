@@ -1,0 +1,196 @@
+{
+  "updated_at": 1795805258064,
+  "date_brt": "2026-11-27",
+  "total_espn_today": 7,
+  "active_yt_lives": 2,
+  "verified_count": 6,
+  "summary": "Hoje (2026-11-27): 6 jogo(s) validados com vídeo real (2 live oficial ativa) de 7 partidas.",
+  "matches": [
+    {
+      "title": "AO VIVO! FLAMENGO CAMPEÃO: EM 2027 TEM MAIS? | PALMEIRAS X ESTUDIANTES VEM AÍ! | Panela Sportv",
+      "time": "AO VIVO",
+      "league": "Ao Vivo • getv",
+      "channel_hint": "getv",
+      "is_live_now": true,
+      "kickoff_minutes": 947,
+      "is_finished": false,
+      "score_text": "",
+      "home_logo_url": "",
+      "away_logo_url": "",
+      "verified_channels": [
+        {
+          "name": "getv • Oficial",
+          "brand": "getv",
+          "category": "Esportes",
+          "url": "https://www.youtube.com/watch?v=CGoWQDnp6yA"
+        }
+      ]
+    },
+    {
+      "title": "Bremen x Gladbach",
+      "time": "16:30",
+      "league": "Bundesliga",
+      "channel_hint": "Canal GOAT / CazéTV",
+      "is_live_now": false,
+      "kickoff_minutes": 990,
+      "is_finished": false,
+      "score_text": "",
+      "home_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/137.png",
+      "away_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/268.png",
+      "verified_channels": [
+        {
+          "name": "Canal GOAT • Oficial",
+          "brand": "Canal GOAT",
+          "category": "Esportes",
+          "url": "https://www.youtube.com/watch?v=RtYeisg6lxM"
+        },
+        {
+          "name": "Canal GOAT • Opção 2",
+          "brand": "Canal GOAT",
+          "category": "Esportes",
+          "url": "https://www.youtube.com/@canalgoatbr/live"
+        },
+        {
+          "name": "CazéTV • Oficial",
+          "brand": "CazéTV",
+          "category": "Esportes",
+          "url": "https://www.youtube.com/@CazeTV/live"
+        },
+        {
+          "name": "CazéTV 2 • Oficial",
+          "brand": "CazéTV 2",
+          "category": "Esportes",
+          "url": "https://www.youtube.com/@cazetvdois/live"
+        }
+      ]
+    },
+    {
+      "title": "Venezia x Bologna",
+      "time": "16:45",
+      "league": "Serie A (Itália)",
+      "channel_hint": "ESPN 4",
+      "is_live_now": false,
+      "kickoff_minutes": 1005,
+      "is_finished": false,
+      "score_text": "",
+      "home_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/17530.png",
+      "away_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/107.png",
+      "verified_channels": [
+        {
+          "name": "ESPN 4 • Principal",
+          "brand": "ESPN 4",
+          "category": "Sports",
+          "url": "http://181.78.197.59:8000/play/a07n/index.m3u8"
+        },
+        {
+          "name": "ESPN 4 • Opção 2",
+          "brand": "ESPN 4",
+          "category": "Deportes",
+          "url": "http://181.78.12.119:16123/play/ch90/index.m3u8"
+        }
+      ]
+    },
+    {
+      "title": "Brest x Paris FC",
+      "time": "16:45",
+      "league": "Ligue 1",
+      "channel_hint": "CazéTV / CazéTV 2 / ESPN 3",
+      "is_live_now": false,
+      "kickoff_minutes": 1005,
+      "is_finished": false,
+      "score_text": "",
+      "home_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/6997.png",
+      "away_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/6851.png",
+      "verified_channels": [
+        {
+          "name": "CazéTV • Oficial",
+          "brand": "CazéTV",
+          "category": "Esportes",
+          "url": "https://www.youtube.com/@CazeTV/live"
+        },
+        {
+          "name": "CazéTV 2 • Oficial",
+          "brand": "CazéTV 2",
+          "category": "Esportes",
+          "url": "https://www.youtube.com/@cazetvdois/live"
+        },
+        {
+          "name": "ESPN 3 • Principal",
+          "brand": "ESPN 3",
+          "category": "Deportes",
+          "url": "http://181.78.12.119:16123/play/ch18/index.m3u8"
+        },
+        {
+          "name": "ESPN 4 • Principal",
+          "brand": "ESPN 4",
+          "category": "Sports",
+          "url": "http://181.78.197.59:8000/play/a07n/index.m3u8"
+        },
+        {
+          "name": "ESPN 4 • Opção 2",
+          "brand": "ESPN 4",
+          "category": "Deportes",
+          "url": "http://181.78.12.119:16123/play/ch90/index.m3u8"
+        }
+      ]
+    },
+    {
+      "title": "Levante x Racing",
+      "time": "17:00",
+      "league": "La Liga",
+      "channel_hint": "ESPN 3 / ESPN 4",
+      "is_live_now": false,
+      "kickoff_minutes": 1020,
+      "is_finished": false,
+      "score_text": "",
+      "home_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/1538.png",
+      "away_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/87.png",
+      "verified_channels": [
+        {
+          "name": "ESPN 3 • Principal",
+          "brand": "ESPN 3",
+          "category": "Deportes",
+          "url": "http://181.78.12.119:16123/play/ch18/index.m3u8"
+        },
+        {
+          "name": "ESPN 4 • Principal",
+          "brand": "ESPN 4",
+          "category": "Sports",
+          "url": "http://181.78.197.59:8000/play/a07n/index.m3u8"
+        },
+        {
+          "name": "ESPN 4 • Opção 2",
+          "brand": "ESPN 4",
+          "category": "Deportes",
+          "url": "http://181.78.12.119:16123/play/ch90/index.m3u8"
+        },
+        {
+          "name": "ESPN • Principal",
+          "brand": "ESPN",
+          "category": "Sports",
+          "url": "http://181.78.197.59:8000/play/a07z/index.m3u8"
+        }
+      ]
+    },
+    {
+      "title": "Fluminense x Cruzeiro",
+      "time": "20:00",
+      "league": "Brasileirão Série A",
+      "channel_hint": "SporTV 3",
+      "is_live_now": false,
+      "kickoff_minutes": 1200,
+      "is_finished": false,
+      "score_text": "",
+      "home_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/3445.png",
+      "away_logo_url": "https://a.espncdn.com/i/teamlogos/soccer/500/2022.png",
+      "verified_channels": [
+        {
+          "name": "SporTV 3 • Principal",
+          "brand": "SporTV 3",
+          "category": "Sports",
+          "url": "http://195.178.110.110/sportv3/index.m3u8"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,390 @@
+{
+  "runs": [
+    {
+      "timestamp": 1795802366517,
+      "date_utc": "27/11 17:58 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 7,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Dora"
+      ],
+      "removed_count": 0,
+      "total_online": 182,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795801559282,
+      "date_utc": "27/11 17:44 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 15,
+      "added_sample": [
+        "Dora",
+        "Patrulha Canina",
+        "#HitPause Challenge",
+        "Patrulha Canina",
+        "O Rubble está APAVORADO com Aranhas! 😱🕷️",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 182,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795794588703,
+      "date_utc": "27/11 15:48 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 7,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 182,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795740573885,
+      "date_utc": "27/11 00:48 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 7,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 182,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795738468723,
+      "date_utc": "27/11 00:13 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 107,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Halloween 2"
+      ],
+      "removed_count": 0,
+      "total_online": 182,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795732854769,
+      "date_utc": "26/11 22:40 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 7,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 82,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795731291164,
+      "date_utc": "26/11 22:14 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 7,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 82,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795716626579,
+      "date_utc": "26/11 18:10 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 9,
+      "added_sample": [
+        "Patrulha Canina",
+        "#HitPause Challenge",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 60,
+      "total_online": 82,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795640664299,
+      "date_utc": "25/11 21:03 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 8,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 140,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795640364363,
+      "date_utc": "25/11 20:58 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 8,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 140,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795640313509,
+      "date_utc": "25/11 20:57 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 113,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 140,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795638201687,
+      "date_utc": "25/11 20:23 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 23,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 50,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795637662736,
+      "date_utc": "25/11 20:14 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 11,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 3,
+      "total_online": 35,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795633269211,
+      "date_utc": "25/11 19:00 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 10,
+      "added_sample": [
+        "O Rubble está APAVORADO com Aranhas! 😱🕷️",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 35,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795633241808,
+      "date_utc": "25/11 19:00 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 22,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 1,
+      "total_online": 34,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795631959670,
+      "date_utc": "25/11 18:39 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 8,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 0,
+      "total_online": 22,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795631746774,
+      "date_utc": "25/11 18:35 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 47,
+      "added_sample": [
+        "AO VIVO: PALMEIRAS EMBARCA PARA A FINAL DA LIBERTADORES 2026!",
+        "DENILSON SHOW DÁ BRONCA EM NEYMAR APÓS DERROTA DO SANTOS PRO GRÊMIO!",
+        "ELIMINARAM CORINTHIANS E FLAMENGO! RETROSPECTO DO ESTUDIANTES NA LIBERTA!",
+        "PRO RAFAEL O FLAMENGO NÃO É DECACAMPEÃO! Panela sportv",
+        "PALMEIRAS X FLUMINENSE: REVEJA A CONQUISTA DA VAGA NA FINAL DA LIBERTADORES!",
+        "QUEM VAI VENCER: ATLÉTICO-MG OU CORINTHIANS?",
+        "WERDER BREMEN X HAMBURGO",
+        "VAI SUBIR? CONFIRA A TÁTICA QUE GEROU O GOL DO VILA NOVA! I VISÃO DE JOGO"
+      ],
+      "removed_count": 0,
+      "total_online": 60,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795631543785,
+      "date_utc": "25/11 18:32 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 16,
+      "added_sample": [
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Rubble",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina",
+        "Patrulha Canina"
+      ],
+      "removed_count": 1,
+      "total_online": 74,
+      "scheduled_lives": 0,
+      "active_lives": 0
+    },
+    {
+      "timestamp": 1795628912459,
+      "date_utc": "25/11 17:48 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 26,
+      "added_sample": [
+        "Patrulha Canina",
+        "O Rubble está APAVORADO com Aranhas! 😱🕷️",
+        "AO VIVO: PALMEIRAS EMBARCA PARA A FINAL DA LIBERTADORES 2026!",
+        "DENILSON SHOW DÁ BRONCA EM NEYMAR APÓS DERROTA DO SANTOS PRO GRÊMIO!",
+        "ELIMINARAM CORINTHIANS E FLAMENGO! RETROSPECTO DO ESTUDIANTES NA LIBERTA!",
+        "PRO RAFAEL O FLAMENGO NÃO É DECACAMPEÃO! Panela sportv",
+        "VAI SUBIR? CONFIRA A TÁTICA QUE GEROU O GOL DO VILA NOVA! I VISÃO DE JOGO",
+        "DIA DE RODADA DUPLA NA SAUDI PRO LEAGUE! #futebol #splnogoat"
+      ],
+      "removed_count": 0,
+      "total_online": 69,
+      "scheduled_lives": 1,
+      "active_lives": 1
+    },
+    {
+      "timestamp": 1795621321264,
+      "date_utc": "25/11 15:41 UTC",
+      "mode": "Feed RSS Oficial",
+      "added_count": 0,
+      "added_sample": [],
+      "removed_count": 0,
+      "total_online": 53,
+      "scheduled_lives": 1,
+      "active_lives": 1
+    }
+  ]
+}

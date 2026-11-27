@@ -1,0 +1,9 @@
+{
+  "generated_at": 1795726458340,
+  "generated_label": "26/11/2026 20:54 UTC",
+  "crashes_count": 0,
+  "unique_crashes": 0,
+  "feedbacks_count": 0,
+  "healed_channels": 15,
+  "prompt": "Analise o relatório automático do HarpiaPlay (26/11/2026 20:54 UTC) e proponha/implemente as correções e melhorias prioritárias:\n\n## 1. Erros e Fechamentos Reportados (0 registros, 0 grupos únicos)\n- Nenhum crash registrado até o momento.\n\n## 2. Feedbacks e Pedidos dos Clientes (0 registros)\n- Nenhum feedback recebido ainda.\n\n## 3. Saúde dos Canais e Catálogo\n- Sentinela: 739/1268 canais online | 15 recuperados via backup | 341 duplicados removidos.\n- Últimos canais trocados automaticamente: BAND SP HD, SBT News (720p), CARTOON NETWORK, JOVEM PAN HD ¹, Discovery Science, Discovery Theater, Discovery Turbo, ESPN HD ²\n- Catálogo: 19534 filmes, 8429 séries, 500 canais reprovados no último build.\n\n## 4. Contas e Vencimentos\n- Usuários ativos: 1/1 | Vencem hoje: 0 | Em 3 dias: 0\n\nCom base nisso, corrija primeiro qualquer crash acima, depois aplique as melhorias pedidas nos feedbacks e gere a próxima versão do TvAbertaBrasil.zip."
+}

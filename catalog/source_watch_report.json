@@ -1,0 +1,153 @@
+{
+  "checked_at": 1795764094301,
+  "last_checked_brt": "27/11/2026 04:21 BRT",
+  "total_watched": 1,
+  "updated_count": 0,
+  "auto_triggered_catalog": false,
+  "sources": [
+    {
+      "id": "src_496639",
+      "name": "xKzin",
+      "url": "https://github.com/xKzin/IPTV-Brazuka",
+      "type": "github",
+      "auto_rebuild": true,
+      "status": "unchanged",
+      "total_items": 2,
+      "added_count": 0,
+      "removed_count": 0,
+      "summary": "Sem novidades (2 lista(s)/itens) (último push: 2026-11-16).",
+      "last_changed_at": 1795635097427,
+      "new_items": [
+        {
+          "name": "Filmes e Séries.m3u",
+          "category": "GitHub",
+          "url": "https://raw.githubusercontent.com/xKzin/IPTV-Brazuka/main/Filmes%20e%20S%C3%A9ries.m3u",
+          "is_m3u_file": true,
+          "list_kind": "vod",
+          "item_count": 0,
+          "content_hash": "",
+          "channels_count": 0,
+          "movies_count": 0,
+          "series_count": 0,
+          "is_first_list_scan": true,
+          "new_channels_count": 0,
+          "new_channels_sample": [],
+          "new_movies_count": 0,
+          "new_movies_sample": [],
+          "new_series_count": 0,
+          "new_series_sample": [],
+          "changed_delta": ""
+        },
+        {
+          "name": "IPTV-Brazuka.m3u",
+          "category": "GitHub",
+          "url": "https://raw.githubusercontent.com/xKzin/IPTV-Brazuka/main/IPTV-Brazuka.m3u",
+          "is_m3u_file": true,
+          "list_kind": "live",
+          "item_count": 0,
+          "content_hash": "",
+          "channels_count": 0,
+          "movies_count": 0,
+          "series_count": 0,
+          "is_first_list_scan": true,
+          "new_channels_count": 0,
+          "new_channels_sample": [],
+          "new_movies_count": 0,
+          "new_movies_sample": [],
+          "new_series_count": 0,
+          "new_series_sample": [],
+          "changed_delta": ""
+        }
+      ],
+      "known_hashes": [
+        "697602db658d",
+        "3665a1067320"
+      ],
+      "sub_lists_meta": {
+        "https://raw.githubusercontent.com/xKzin/IPTV-Brazuka/main/Filmes%20e%20S%C3%A9ries.m3u": {
+          "item_count": 0,
+          "content_hash": "",
+          "list_kind": "vod",
+          "url_hashes": []
+        },
+        "https://raw.githubusercontent.com/xKzin/IPTV-Brazuka/main/IPTV-Brazuka.m3u": {
+          "item_count": 0,
+          "content_hash": "",
+          "list_kind": "live",
+          "url_hashes": []
+        }
+      }
+    }
+  ],
+  "history": [
+    {
+      "date_brt": "27/11 04:21 BRT",
+      "status": "ok",
+      "updated_count": 0,
+      "added_total": 0,
+      "added_titles": [],
+      "errors": [],
+      "summary": "1 fonte(s) verificada(s) • sem novidades"
+    },
+    {
+      "date_brt": "26/11 18:05 BRT",
+      "status": "ok",
+      "updated_count": 0,
+      "added_total": 0,
+      "added_titles": [],
+      "errors": [],
+      "summary": "1 fonte(s) verificada(s) • sem novidades"
+    },
+    {
+      "date_brt": "26/11 04:24 BRT",
+      "status": "ok",
+      "updated_count": 0,
+      "added_total": 0,
+      "added_titles": [],
+      "errors": [],
+      "summary": "1 fonte(s) verificada(s) • sem novidades"
+    },
+    {
+      "date_brt": "25/11 18:18 BRT",
+      "status": "ok",
+      "updated_count": 0,
+      "added_total": 0,
+      "added_titles": [],
+      "errors": [],
+      "summary": "1 fonte(s) verificada(s) • sem novidades"
+    },
+    {
+      "date_brt": "25/11 16:32 BRT",
+      "status": "ok",
+      "updated_count": 0,
+      "added_total": 0,
+      "added_titles": [],
+      "errors": [],
+      "summary": "1 fonte(s) verificada(s) • sem novidades"
+    },
+    {
+      "date_brt": "25/11 16:31 BRT",
+      "status": "ok",
+      "updated_count": 1,
+      "added_total": 2,
+      "added_titles": [
+        "xKzin: Filmes e Séries.m3u",
+        "xKzin: IPTV-Brazuka.m3u"
+      ],
+      "errors": [],
+      "summary": "+2 adicionado(s) em 1 fonte(s)"
+    },
+    {
+      "date_brt": "25/11 15:29 BRT",
+      "status": "ok",
+      "updated_count": 0,
+      "added_total": 2,
+      "added_titles": [
+        "xKzin: Filmes e Séries.m3u",
+        "xKzin: IPTV-Brazuka.m3u"
+      ],
+      "errors": [],
+      "summary": "+2 adicionado(s) em 0 fonte(s)"
+    }
+  ]
+}

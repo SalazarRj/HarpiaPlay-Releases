@@ -1,0 +1,32 @@
+{
+  "updated_at": 1795801746300,
+  "rules": [
+    {
+      "match_title": "AO VIVO! FLAMENGO CAMPEÃO: EM 2027 TEM MAIS? | PALMEIRAS X ESTUDIANTES VEM AÍ! | Panela Sportv",
+      "pinned_channel_filter": "",
+      "hidden": true
+    }
+  ],
+  "base_sports_channels": [
+    "Premiere",
+    "Sportv",
+    "ESPN",
+    "TNT",
+    "Space",
+    "SBT",
+    "Globo",
+    "Band",
+    "CazéTV",
+    "CazéTV 2",
+    "GeTV",
+    "Canal GOAT",
+    "Paramount",
+    "Max",
+    "Prime",
+    "DAZN",
+    "Combate",
+    "BandSports",
+    "NSports",
+    "Nosso Futebol"
+  ]
+}
