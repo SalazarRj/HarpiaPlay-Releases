@@ -1,3 +1,8 @@
 {
-  "codes": {}
+  "codes": {
+    "495500": {
+      "createdAt": 1795821083070,
+      "authorized": false
+    }
+  }
 }
