@@ -78,6 +78,54 @@ jobs:
                       "vod_enabled": False
                   })
 
+          # Canais oficiais gratuitos de Filmes e Doramas (adicionados automaticamente se ainda não estiverem na lista)
+          DEFAULT_OFFICIAL_VOD_CHANNELS = [
+              {
+                  "name": "NetMovies (Filmes Oficiais)",
+                  "url": "https://www.youtube.com/@netmovies",
+                  "category": "Filmes",
+                  "min_minutes": 55,
+                  "blocked_words": "trailer,teaser,shorts,#short,corte,bastidores,melhores momentos",
+                  "monitor_live": False,
+                  "vod_enabled": True,
+                  "is_series": False,
+              },
+              {
+                  "name": "NetMovies Velho Oeste",
+                  "url": "https://www.youtube.com/@NetMoviesVelhoOeste",
+                  "category": "Faroeste",
+                  "min_minutes": 55,
+                  "blocked_words": "trailer,teaser,shorts,#short,corte,bastidores",
+                  "monitor_live": False,
+                  "vod_enabled": True,
+                  "is_series": False,
+              },
+              {
+                  "name": "WeTV Portuguese (Doramas)",
+                  "url": "https://www.youtube.com/@WeTVPortuguese",
+                  "category": "Doramas",
+                  "min_minutes": 20,
+                  "blocked_words": "trailer,teaser,shorts,#short,corte,preview,ost,mv",
+                  "monitor_live": False,
+                  "vod_enabled": True,
+                  "is_series": True,
+              },
+              {
+                  "name": "YOUKU Portuguese (Doramas)",
+                  "url": "https://www.youtube.com/@youkuportuguese",
+                  "category": "Doramas",
+                  "min_minutes": 20,
+                  "blocked_words": "trailer,teaser,shorts,#short,corte,preview,ost,mv",
+                  "monitor_live": False,
+                  "vod_enabled": True,
+                  "is_series": True,
+              },
+          ]
+          for oc in DEFAULT_OFFICIAL_VOD_CHANNELS:
+              target_tail = oc["url"].rstrip("/").lower().split("/")[-1]
+              if not any(str(c.get("url", "")).rstrip("/").lower().endswith("/" + target_tail) for c in channels):
+                  channels.append(dict(oc))
+
           YT_ID_RE = re.compile(r'(?:v=|youtu\.be/|embed/|shorts/|live/)([A-Za-z0-9_-]{11})')
           PL_ID_RE = re.compile(r'[?&]list=([A-Za-z0-9_-]+)')
           UC_ID_RE = re.compile(r'youtube\.com/channel/(UC[A-Za-z0-9_-]{20,})')
