@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtMs": 1795875262757,
+  "updatedAtMs": 1795875268639,
   "addons": [
     {
       "id": "com.cncverse.stremiobridge.pb95l0ptkx3e5",
@@ -21,7 +21,7 @@
         "other",
         "tv"
       ],
-      "enabled": false,
+      "enabled": true,
       "testedAtMs": 1795875262754
     }
   ]
