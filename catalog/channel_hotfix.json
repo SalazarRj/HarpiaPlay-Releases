@@ -1,146 +1,146 @@
 {
-  "updated_at": 1795837441837,
-  "last_check_at": 1795837441837,
+  "updated_at": 1795869671222,
+  "last_check_at": 1795869671222,
   "updates": [
     {
-      "key": "amc",
-      "name": "AMC",
-      "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/23687.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/13498.ts"
+      "key": "axn",
+      "name": "AXN (Brazil) (720p)",
+      "category": "Movies",
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/23692.ts",
+      "new_url": "http://170.83.16.50/AXN/index.m3u8"
     },
     {
-      "key": "animal planet",
-      "name": "ANIMAL PLANET HD",
+      "key": "band sports",
+      "name": "BAND SPORTS HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/304491.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/304492.ts"
+      "old_url": "https://cdn-5.nxplay.com.br/BAND_SPORTS/index.m3u8",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/8662.ts"
     },
     {
-      "key": "discovery science",
-      "name": "Discovery Science",
-      "category": "Documentales",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/8746.ts",
-      "new_url": "http://177.234.218.66:8084/play/a09k/index.m3u8"
+      "key": "jovem pan news",
+      "name": "JOVEM PAN NEWS HD",
+      "category": "Ao Vivo",
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/108191.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/107918.ts"
     },
     {
-      "key": "discovery turbo",
-      "name": "DISCOVERY TURBO HD",
+      "key": "espn 2",
+      "name": "ESPN HD ²",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/8755.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/8756.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/13519.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/598918.ts"
     },
     {
-      "key": "premiere clubes",
-      "name": "PREMIERE CLUBES",
+      "key": "hbo pop",
+      "name": "HBO POP",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/9037.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/13583.ts"
+      "old_url": "http://181.78.82.130:8000/play/a0ec/index.m3u8",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/13533.ts"
     },
     {
-      "key": "premiere 2 1",
-      "name": "PREMIERE 2 HD ¹",
+      "key": "record goias",
+      "name": "RECORD GOIAS HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/13576.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/69029.ts"
-    },
-    {
-      "key": "premiere 3",
-      "name": "PREMIERE 3 HD",
-      "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/13577.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/69031.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/106096.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/106097.ts"
     },
     {
       "key": "record rs",
-      "name": "RECORD RS HD",
+      "name": "RECORD RS FHD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/160052.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/9065.ts"
+      "old_url": "https://playpluspoa-lh.akamaihd.net/i/pp_poa@377864/index_720_av-p.m3u8",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/160052.ts"
     },
     {
-      "key": "record news",
-      "name": "RECORD NEWS HD",
+      "key": "sbt",
+      "name": "SBT",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/9058.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/9057.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/9082.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/26722.ts"
     },
     {
-      "key": "globo minas",
-      "name": "GLOBO MINAS HD",
+      "key": "sportv 3",
+      "name": "SPORTV 3 FHD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168938.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168940.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/9106.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/9105.ts"
     },
     {
-      "key": "globo nordeste",
-      "name": "GLOBO NORDESTE HD",
+      "key": "multishow",
+      "name": "MULTISHOW HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168941.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168943.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/13540.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/8974.ts"
     },
     {
-      "key": "globo tv anhanguera goiania",
-      "name": "GLOBO TV ANHANGUERA GOIÂNIA HD",
+      "key": "novo tempo",
+      "name": "Novo Tempo (720p)",
+      "category": "Religious",
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/21019.ts",
+      "new_url": "http://186.219.52.187/novo_tempo/index.m3u8"
+    },
+    {
+      "key": "globo inter tv grande minas",
+      "name": "GLOBO INTER TV GRANDE MINAS HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168944.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168946.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168935.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168937.ts"
+    },
+    {
+      "key": "globo centro america",
+      "name": "GLOBO CENTRO AMERICA HD",
+      "category": "Ao Vivo",
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168967.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168968.ts"
     },
     {
       "key": "globo eptv campinas",
       "name": "GLOBO EPTV CAMPINAS HD",
       "category": "Ao Vivo",
       "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168970.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168971.ts"
-    },
-    {
-      "key": "globo inter tv dos vales",
-      "name": "GLOBO INTER TV DOS VALES HD",
-      "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168981.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168982.ts"
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168972.ts"
     },
     {
       "key": "globo nsc florianopolis",
       "name": "GLOBO NSC FLORIANÓPOLIS HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168987.ts",
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168988.ts",
       "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1168989.ts"
     },
     {
       "key": "globo rbs tv porto alegre",
-      "name": "GLOBO RBS TV PORTO ALEGRE FHD",
+      "name": "GLOBO RBS TV PORTO ALEGRE HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169003.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169002.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169002.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169003.ts"
     },
     {
-      "key": "globo tv bahia",
-      "name": "GLOBO TV BAHIA FHD",
+      "key": "globo rpc ponta grossa",
+      "name": "GLOBO RPC PONTA GROSSA HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169029.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169027.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169017.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169018.ts"
     },
     {
-      "key": "globo tv clube piaui",
-      "name": "GLOBO TV CLUBE PIAUÍ FHD",
+      "key": "globo tv integracao uberlandia",
+      "name": "GLOBO TV INTEGRAÇÃO UBERLÂNDIA HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169031.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169030.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169043.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169044.ts"
     },
     {
-      "key": "globo tv mirante sao luis",
-      "name": "GLOBO TV MIRANTE SÃO LUIS HD",
+      "key": "globo tv vanguarda sjc",
+      "name": "GLOBO TV VANGUARDA SJC FHD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169056.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169057.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169082.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169081.ts"
     },
     {
-      "key": "globo tv tem sorocaba",
-      "name": "GLOBO TV TEM SOROCABA HD",
+      "key": "globo tv verdes mares ce",
+      "name": "GLOBO TV VERDES MARES CE HD",
       "category": "Ao Vivo",
-      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/2408947.ts",
-      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169078.ts"
+      "old_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169085.ts",
+      "new_url": "http://acaidopt.org:80/3llohwk4g9/kwf099q30o/1169086.ts"
     },
     {
       "key": "trace brazuca",
@@ -148,12 +148,19 @@
       "category": "Music",
       "old_url": "https://channels.trace.plus/Traceprod/BRAZIL_sd/index.m3u8",
       "new_url": "https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01131-tracetv-tracebrazuca-samsungbr/playlist.m3u8"
+    },
+    {
+      "key": "paramount network",
+      "name": "Paramount Network (United States) (1080p)",
+      "category": "Movies;Series",
+      "old_url": "https://guard.sekobes.workers.dev/?url=https://vuvuu-geil-m3u8.yaskar661.workers.dev/?url=https%3A%2F%2Fgeil.to%2Flive%2Fplay%2F3390498693",
+      "new_url": "http://23.237.104.106:8080/USA_PARAMOUNT_NETWORK/index.m3u8"
     }
   ],
   "stats": {
-    "checked": 1566,
-    "online": 1035,
-    "healed": 21,
+    "checked": 1567,
+    "online": 990,
+    "healed": 22,
     "dedup_removed": 773
   }
 }
