@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "updatedAtMs": 1795867661881,
+  "addons": [
+    {
+      "id": "com.cncverse.stremiobridge.pb95l0ptkx3e5",
+      "name": "CNCVerse Bridge · Main",
+      "version": "2.133.7180",
+      "description": "Cloudstream plugin bridge for Stremio — Developed by NivinCNC",
+      "manifestUrl": "https:\/\/cncverse.dpdns.org\/u\/p_b95l0ptkx3e5\/manifest.json",
+      "category": "stream",
+      "resources": [
+        "catalog",
+        "meta",
+        "stream",
+        "subtitles"
+      ],
+      "types": [
+        "movie",
+        "series",
+        "other",
+        "tv"
+      ],
+      "enabled": false,
+      "testedAtMs": 1795867661563
+    }
+  ]
+}
