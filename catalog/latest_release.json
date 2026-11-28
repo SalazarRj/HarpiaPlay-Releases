@@ -1,11 +1,11 @@
 {
-  "version": "v0.175",
-  "display_version": "v0.175",
+  "version": "v0.176",
+  "display_version": "v0.176",
   "admin_version": "v0.159",
-  "app_apk_url": "https://github.com/SalazarRj/HarpiaPlay-Releases/releases/download/v0.175/tvaberta-app.apk",
+  "app_apk_url": "https://github.com/SalazarRj/HarpiaPlay-Releases/releases/download/v0.176/tvaberta-app.apk",
   "admin_apk_url": "https://github.com/SalazarRj/HarpiaPlay-Releases/releases/download/adm-v0.159/tvaberta-admin.apk",
-  "notes": "HarpiaPlay v0.175\n- Nova tela de escolha de perfis com visual cinematográfico ao abrir o aplicativo.\n- Reprodução de séries aprimorada: abre direto em tela cheia e, ao sair, volta imediatamente para a lista de episódios da própria série.\n- Abertura muito mais rápida e fluida em Smart TVs, TV Boxes e celulares, além de uma tela inicial mais limpa.",
-  "client_notes": "HarpiaPlay v0.175\n- Nova tela de escolha de perfis com visual cinematográfico ao abrir o aplicativo.\n- Reprodução de séries aprimorada: abre direto em tela cheia e, ao sair, volta imediatamente para a lista de episódios da própria série.\n- Abertura muito mais rápida e fluida em Smart TVs, TV Boxes e celulares, além de uma tela inicial mais limpa.",
+  "notes": "HarpiaPlay v0.176\n- Continuar Assistindo agora registra automaticamente todos os filmes e episódios de séries assistidos no celular e na TV.\n- Nova tela de escolha de perfis com visual cinematográfico ao abrir o aplicativo.\n- Reprodução de séries aprimorada: abre direto em tela cheia e, ao sair, volta imediatamente para a lista de episódios da própria série.\n- Abertura muito mais rápida e fluida em Smart TVs, TV Boxes e celulares.",
+  "client_notes": "HarpiaPlay v0.176\n- Continuar Assistindo agora registra automaticamente todos os filmes e episódios de séries assistidos no celular e na TV.\n- Nova tela de escolha de perfis com visual cinematográfico ao abrir o aplicativo.\n- Reprodução de séries aprimorada: abre direto em tela cheia e, ao sair, volta imediatamente para a lista de episódios da própria série.\n- Abertura muito mais rápida e fluida em Smart TVs, TV Boxes e celulares.",
   "admin_notes": "HarpiaPlay cli v0.176 (versionCode 188) / adm v0.159 (versionCode 158)\n- [App] Continuar Assistindo agora salva e sincroniza no Cloudflare D1 também filmes e séries reproduzidos no player embutido YouTube (após 6s).\n- [Admin] Novo Serviço Nativo em 2º Plano (Foreground Service dataSync + WakeLock) para Upload de MP4 no Cloudflare R2 com tela bloqueada e 3 retentativas por bloco.\n\nHarpiaPlay cli v0.175 (versionCode 187) | adm v0.157 (versionCode 156)\n- [Cliente v0.175 / MainActivity.kt] Correção do Player de Séries: ao iniciar um episódio a partir de ModernSeriesDetailsDialog, o player abre diretamente em tela cheia (com trava de orientação landscape no celular) preservando a série em returnToSeriesAfterPlayer; ao sair do fullscreen ou pressionar Voltar (BackHandler / KEYCODE_BACK / onToggleFullscreen), salva o progresso, para o ExoPlayer limpo e retorna direto para a tela de detalhes/episódios da própria série.\n- [Cliente v0.175 / MainActivity.kt + HarpiaProfilesAndSession.kt] Abertura automática da tela de perfis (ProfilePickerScreen) estilo Prime Video após o Splash via estado de sessão hasPickedProfileThisSession (onDismiss = null na abertura inicial, backgroundPosters com até 1",
-  "updated_at": 1795830601535
+  "updated_at": 1795830634187
 }
