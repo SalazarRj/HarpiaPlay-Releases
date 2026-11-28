@@ -1,14 +1,14 @@
 {
   "alpha": {
-    "version": "v0.174",
-    "display_version": "v0.174",
+    "version": "v0.175",
+    "display_version": "v0.175",
     "admin_version": "v0.158",
-    "app_apk_url": "https://github.com/SalazarRj/HarpiaPlay-Releases/releases/download/v0.174/tvaberta-app.apk",
+    "app_apk_url": "https://github.com/SalazarRj/HarpiaPlay-Releases/releases/download/v0.175/tvaberta-app.apk",
     "admin_apk_url": "https://github.com/SalazarRj/HarpiaPlay-Releases/releases/download/adm-v0.158/tvaberta-admin.apk",
-    "notes": "HarpiaPlay v0.174\n- Busca global muito mais rápida (resultados instantâneos ao pesquisar filmes, séries, canais e Kids).\n- Atualizações automáticas mais confiáveis na TV e no celular.\n- Múltiplos perfis com modo Kids dedicado, busca unificada e auto-play do próximo episódio.",
-    "client_notes": "HarpiaPlay v0.174\n- Busca global muito mais rápida (resultados instantâneos ao pesquisar filmes, séries, canais e Kids).\n- Atualizações automáticas mais confiáveis na TV e no celular.\n- Múltiplos perfis com modo Kids dedicado, busca unificada e auto-play do próximo episódio.",
+    "notes": "HarpiaPlay v0.175\n- Nova tela de escolha de perfis com visual cinematográfico ao abrir o aplicativo.\n- Reprodução de séries aprimorada: abre direto em tela cheia e, ao sair, volta imediatamente para a lista de episódios da própria série.\n- Abertura muito mais rápida e fluida em Smart TVs, TV Boxes e celulares, além de uma tela inicial mais limpa.",
+    "client_notes": "HarpiaPlay v0.175\n- Nova tela de escolha de perfis com visual cinematográfico ao abrir o aplicativo.\n- Reprodução de séries aprimorada: abre direto em tela cheia e, ao sair, volta imediatamente para a lista de episódios da própria série.\n- Abertura muito mais rápida e fluida em Smart TVs, TV Boxes e celulares, além de uma tela inicial mais limpa.",
     "admin_notes": "HarpiaPlay cli v0.173 (versionCode 185) | adm v0.157 (versionCode 156)\n- [Admin v0.157 / Sistema & Logs] Botão '🚀 Atualizar Todos os Dispositivos': replica a versão mais recente para Alfa, Beta e Oficial com force_update_nonce para disparar aviso imediato em todas as TVs e celulares.\n- [Admin v0.157 / Clientes & Pix + Worker + Cliente v0.173] Cada dispositivo conectado agora aparece no card do cliente com ícone (📺 TV / 📱 Celular), nome do aparelho e badge da versão instalada (v0.173).\n- [Cliente v0.173 / TvSyncAndStore.kt + MainActivity.kt] Auto-updater consulta primeiro via Cloudflare Worker (com fallback para GitHub) e respeita force_update_nonce ignorando avisos dispensados anteriormente.\n- [Inclui todas as novidades da v0.171–v0.172 / adm v0.155–v0.156: card Steps encadeado, subcategorias Kids, remoção de Pular Abertura, fix Em Alta (all_titles_index.txt.gz), Perfis com Kids blindado + PIN, Controle de Telas, Doramas 1º + Ficção 2º, Busca Global, Auto-Play 5s, Favoritos na nuvem, Reportar Link, Classificador Noturno, Anti-Link Morto, CRM WhatsApp e Banner Remoto.]",
-    "updated_at": 1795825740974
+    "updated_at": 1795829394278
   },
   "beta": {
     "version": "",
