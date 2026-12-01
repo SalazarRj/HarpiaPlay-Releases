@@ -2,15 +2,8 @@ name: Atualizar Catálogo Pronto (Canais, Filmes e Séries)
 
 on:
   schedule:
-    # Roda automaticamente todo dia às 03:30 (horário de Brasília / 06:30 UTC)
-    - cron: '30 6 * * *'
-  workflow_run:
-    workflows:
-      - "Robô Curador YouTube (Canais, Playlists, Filmes & Agenda)"
-      - "Robô Monitor de Fontes (Novidades)"
-      - "Classificador Noturno TMDB (Zerar Outros)"
-      - "Testador de Vitrine VOD (Anti-Link Morto)"
-    types: [completed]
+    # SOMENTE de madrugada: 05:40 (Brasília) / 08:40 UTC
+    - cron: '40 8 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -1135,7 +1128,7 @@ jobs:
 
               if total > 0:
                   out_gz = "rel_repo/catalog/catalog.db.gz"
-                  with open(db_path, "rb") as f_in, gzip.open(out_gz, "wb", compresslevel=9) as f_out:
+                  with open(db_path, "rb") as f_in, open(out_gz, "wb") as f_raw, gzip.GzipFile(filename="", mode="wb", compresslevel=9, fileobj=f_raw, mtime=0) as f_out:
                       shutil.copyfileobj(f_in, f_out)
                   rlog(f"Banco SQLite compactado: {movies_cnt} filmes, {series_cnt} séries ({os.path.getsize(out_gz)} bytes)")
 
